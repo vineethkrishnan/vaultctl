@@ -1,6 +1,6 @@
 module github.com/vineethkrishnan/vaultctl
 
-go 1.27.2
+go 1.27.5
 
 require (
 	github.com/awnumar/memguard v0.23.0
