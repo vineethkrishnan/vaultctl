@@ -60,9 +60,12 @@ log "seeding source db ${SRC_DB} at ${SRC_HOST}:${SRC_PORT}"
 -- Create a test user, org, vault, and a handful of items so the dump has
 -- real rows in each of the schema's major tables. Values are hardcoded
 -- (no user input) so the fingerprint is reproducible.
-INSERT INTO users (id, email, password_hash, name, role, created_at)
+INSERT INTO users (id, email, name, auth_hash, salt, encrypted_private_key,
+                   public_key, public_key_signature, identity_public_key,
+                   encrypted_identity_private_key, role, created_at)
 VALUES ('11111111-1111-1111-1111-111111111111', 'integrity@example.invalid',
-        'seed-hash', 'Integrity Test', 'owner', NOW())
+        'Integrity Test', 'seed-hash', '\x73656564'::bytea, 'c2VlZA==',
+        'c2VlZA==', 'c2VlZA==', 'c2VlZA==', 'c2VlZA==', 'owner', NOW())
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO organizations (id, name, created_by, created_at)
