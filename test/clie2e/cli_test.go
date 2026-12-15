@@ -146,6 +146,12 @@ func TestExportAsksToReverifyThePassword(t *testing.T) {
 	if err != nil || len(exported) == 0 {
 		t.Fatalf("export file missing or empty: %v", err)
 	}
+
+	again := user.run([]prompt{{Contains: "Master password (confirm this action)", Answer: acct.Password}},
+		"export", "--out", outFile)
+	if !again.ok() || again.Answered != 1 {
+		t.Fatalf("second export did not re-verify (answered %d prompts, exit %d):\n%s", again.Answered, again.ExitCode, again.Output)
+	}
 }
 
 func TestLockedVaultPromptsForPassword(t *testing.T) {

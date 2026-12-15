@@ -27,12 +27,13 @@ func canStepUp(session *Session, path string) bool {
 }
 
 // stepUp re-verifies the master password for endpoints the server guards
-// with a recent-reverification check (export, purge) and keeps the elevated
-// access token for this session, as the web client does.
-func stepUp(session *Session) error {
+// with a recent-reverification check (export, purge). The elevated token is
+// returned for the one retried request and never stored, so no other vaultctl
+// process can reuse it.
+func stepUp(session *Session) (string, error) {
 	derived, err := promptDerivedKeys(session, "Master password (confirm this action)")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer derived.Zero()
 
@@ -40,14 +41,13 @@ func stepUp(session *Session) error {
 		"authHash": base64.StdEncoding.EncodeToString(derived.AuthHash),
 	}, session)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var elevated struct {
 		AccessToken string `json:"accessToken"`
 	}
 	if err := unmarshalJSON(raw, &elevated); err != nil {
-		return err
+		return "", err
 	}
-	session.AccessToken = elevated.AccessToken
-	return SaveSession(session)
+	return elevated.AccessToken, nil
 }

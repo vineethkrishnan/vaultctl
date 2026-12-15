@@ -94,15 +94,16 @@ func do(method, path string, body any, session *Session) ([]byte, error) {
 		if err := refreshSession(session); err != nil {
 			return nil, err
 		}
-		if status, responseBody, err = resend(req, session); err != nil {
+		if status, responseBody, err = resend(req, session.AccessToken); err != nil {
 			return nil, err
 		}
 	}
 	if isStepUpRequired(status, responseBody) && canStepUp(session, path) {
-		if err := stepUp(session); err != nil {
+		elevatedToken, err := stepUp(session)
+		if err != nil {
 			return nil, err
 		}
-		if status, responseBody, err = resend(req, session); err != nil {
+		if status, responseBody, err = resend(req, elevatedToken); err != nil {
 			return nil, err
 		}
 	}
@@ -141,8 +142,8 @@ func newAPIRequest(method, path string, body any, session *Session) (*http.Reque
 	return req, nil
 }
 
-func resend(req *http.Request, session *Session) (int, []byte, error) {
-	req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+func resend(req *http.Request, bearer string) (int, []byte, error) {
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	if req.GetBody != nil {
 		body, err := req.GetBody()
 		if err != nil {

@@ -64,6 +64,7 @@ func (c *cli) withEnv(extra ...string) *cli {
 type result struct {
 	Output   string
 	ExitCode int
+	Answered int
 }
 
 func (r result) ok() bool { return r.ExitCode == 0 }
@@ -121,7 +122,7 @@ func (c *cli) exec(prompts []prompt, args ...string) (result, error) {
 		case waitErr := <-exited:
 			_ = terminal.Close()
 			<-readDone
-			return result{Output: cleanOutput(output.String()), ExitCode: exitCode(waitErr)}, contextErr(ctx)
+			return result{Output: cleanOutput(output.String()), ExitCode: exitCode(waitErr), Answered: answered}, contextErr(ctx)
 		case <-time.After(50 * time.Millisecond):
 			if answered >= len(prompts) {
 				continue
