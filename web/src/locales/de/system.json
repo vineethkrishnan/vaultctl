@@ -23,7 +23,12 @@
     "confirm": "Aktualisieren",
     "cancel": "Abbrechen",
     "forbidden": "Nur Administratoren und Eigentümer können Updates installieren. Melden Sie sich mit einem Administratorkonto an.",
-    "stepUpRequired": "Die Bestätigung Ihres Master-Passworts ist abgelaufen. Schließen Sie dies und versuchen Sie es erneut."
+    "stepUpRequired": "Die Bestätigung Ihres Master-Passworts ist abgelaufen. Schließen Sie dies und versuchen Sie es erneut.",
+    "rolledBack": "Update fehlgeschlagen und auf v{{version}} zurückgesetzt",
+    "rolledBackDetail": "Server und Daten sind wieder im Zustand vor dem Update.",
+    "errorDetail": "Der Server benötigt möglicherweise Aufmerksamkeit.",
+    "contactSupport": "Bitte wenden Sie sich an den Support.",
+    "timedOut": "Der Server war nach 10 Minuten nicht wieder erreichbar."
   },
   "whatsNew": {
     "title": "Neuerungen",

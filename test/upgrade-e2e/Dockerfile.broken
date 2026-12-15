@@ -1,0 +1,6 @@
+FROM postgres:16-alpine
+ARG VERSION
+LABEL org.opencontainers.image.version=$VERSION
+COPY broken-release.sh /usr/local/bin/broken-release.sh
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/broken-release.sh"]
+CMD []

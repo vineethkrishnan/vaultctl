@@ -17,7 +17,8 @@ import "context"
 type Event struct {
 	Type string `json:"type"`
 	// Msg is a human-readable line to display in the UI.
-	Msg string `json:"msg,omitempty"`
+	Msg  string `json:"msg,omitempty"`
+	Code string `json:"code,omitempty"`
 }
 
 const (

@@ -27,6 +27,7 @@ export interface ServerConfig {
   commit?: string;
   goVersion?: string;
   features?: ServerFeatures;
+  supportUrl?: string;
 }
 
 export const serverConfigQueryKey = ["server-config"] as const;

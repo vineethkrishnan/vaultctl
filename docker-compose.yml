@@ -74,6 +74,35 @@ services:
       timeout: 3s
       retries: 5
 
+  # --- Optional: vaultctl updater (in-app upgrade with automatic rollback) ---
+  # Recommended over Watchtower. Uncomment this service and the updater-data
+  # volume below, then set in .env: VAULTCTL_VERSION=latest,
+  # VAULTCTL_UPGRADE_ENABLED=true,
+  # VAULTCTL_UPGRADE_UPDATER_URL=http://vaultctl-updater:8090
+  # and VAULTCTL_UPGRADE_HOOK_TOKEN (e.g. openssl rand -hex 32).
+  # It backs up the database, starts the new version and rolls back to the
+  # previous container and database if the new one is not healthy.
+  # The Docker socket is root-equivalent: never publish this service's port.
+  # See docs/setup/configuration.md.
+  #
+  # vaultctl-updater:
+  #   image: ghcr.io/vineethkrishnan/vaultctl:${VAULTCTL_VERSION:-latest}
+  #   container_name: vaultctl-updater
+  #   command: ["updater"]
+  #   restart: unless-stopped
+  #   user: "0:0"
+  #   healthcheck:
+  #     disable: true
+  #   environment:
+  #     VAULTCTL_UPDATER_TOKEN: ${VAULTCTL_UPGRADE_HOOK_TOKEN}
+  #     VAULTCTL_UPDATER_APP_CONTAINER: vaultctl-api
+  #     VAULTCTL_UPDATER_DB_CONTAINER: vaultctl-db
+  #   volumes:
+  #     - /var/run/docker.sock:/var/run/docker.sock
+  #     - updater-data:/data
+  #   networks:
+  #     - vaultctl-net
+
   # --- Optional: Watchtower (in-app upgrade support) ---
   # Uncomment to enable the Update now button in Settings > Updates. In .env set
   # VAULTCTL_VERSION=latest, VAULTCTL_UPGRADE_ENABLED=true,
@@ -100,6 +129,7 @@ volumes:
   postgres-data:
   attachments-data:
   backups-data:
+  # updater-data:
 
 networks:
   vaultctl-net:

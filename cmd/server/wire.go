@@ -508,7 +508,15 @@ func buildHandlers(cfg *config.Config, a *adapters) (api.Dependencies, error) {
 	var upgradeHandlers *api.UpgradeHandlers
 	if cfg.UpgradeEnabled {
 		var exec infraupgrade.Executor
+		var statusSource *infraupgrade.UpdaterExecutor
 		switch {
+		case cfg.UpgradeUpdaterURL != "":
+			statusSource = &infraupgrade.UpdaterExecutor{
+				URL:    cfg.UpgradeUpdaterURL,
+				Token:  cfg.UpgradeHookToken,
+				Target: updateHandlers.AvailableUpdate,
+			}
+			exec = statusSource
 		case cfg.UpgradeHookURL != "":
 			exec = &infraupgrade.WebhookExecutor{
 				URL:   cfg.UpgradeHookURL,
@@ -519,6 +527,9 @@ func buildHandlers(cfg *config.Config, a *adapters) (api.Dependencies, error) {
 		}
 		if exec != nil {
 			upgradeHandlers = &api.UpgradeHandlers{Executor: exec}
+			if statusSource != nil {
+				upgradeHandlers.StatusSource = statusSource
+			}
 		}
 	}
 
@@ -557,6 +568,7 @@ func buildHandlers(cfg *config.Config, a *adapters) (api.Dependencies, error) {
 		EmailVerifyGate:    emailVerifyGate,
 		Require2FAGate:     require2FAGate,
 		MailerEnabled:      a.mailer.Enabled(),
+		SupportURL:         cfg.SupportURL,
 		Require2FA:         cfg.Require2FA,
 		HIBPEnabled:        cfg.HIBPEnabled,
 	}, nil

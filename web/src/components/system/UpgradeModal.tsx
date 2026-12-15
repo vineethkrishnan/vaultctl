@@ -2,18 +2,23 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, Loader2, RotateCcw, Terminal, XCircle } from "lucide-react";
-import { applyUpgrade, type UpgradeEvent } from "@/lib/system-api";
+import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, Terminal, XCircle } from "lucide-react";
+import { ApiRequestError } from "@/lib/api-client";
+import { applyUpgrade, getUpgradeOutcome, type UpgradeEvent } from "@/lib/system-api";
+import { useSupportUrl } from "@/hooks/use-server-features";
+import { newLogLines, outcomePhase, safeSupportUrl } from "./upgrade-outcome";
 
 type Phase =
   | "applying"
   | "restarting"
   | "reconnecting"
   | "success"
+  | "rolledBack"
   | "error";
 
 const RECONNECT_POLL_MS = 2_000;
-const RECONNECT_TIMEOUT_MS = 120_000;
+// Covers the updater's health wait plus a full database restore.
+const RECONNECT_TIMEOUT_MS = 10 * 60_000;
 
 interface Props {
   /** Step-up access token obtained from StepUpModal.onSuccess. */
@@ -32,8 +37,12 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>("applying");
   const [logs, setLogs] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>();
+  const [rolledBackTo, setRolledBackTo] = useState<string>();
+  const supportUrl = safeSupportUrl(useSupportUrl());
   const logEndRef = useRef<HTMLDivElement>(null);
+  const shownLogs = useRef(new Set<string>());
   function addLog(msg: string) {
+    shownLogs.current.add(msg);
     setLogs((prev) => [...prev, msg]);
   }
 
@@ -88,20 +97,47 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
     setPhase("reconnecting");
     const started = Date.now();
 
+    async function serverIsUp(): Promise<boolean> {
+      try {
+        const res = await fetch("/api/v1/health", { cache: "no-store" });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+
     async function poll() {
       if (Date.now() - started > RECONNECT_TIMEOUT_MS) {
         setPhase("error");
-        setErrorMsg("Timed out waiting for server to come back.");
+        setErrorMsg(t("upgrade.timedOut"));
         return;
       }
-      try {
-        const res = await fetch("/api/v1/health", { cache: "no-store" });
-        if (res.ok) {
-          setPhase("success");
-          return;
+      if (await serverIsUp()) {
+        try {
+          const outcome = await getUpgradeOutcome();
+          newLogLines(outcome, shownLogs.current).forEach(addLog);
+          const next = outcomePhase(outcome);
+          if (next === "success") {
+            setPhase("success");
+            return;
+          }
+          if (next === "rolledBack") {
+            setRolledBackTo(outcome.fromVersion);
+            setErrorMsg(outcome.error);
+            setPhase("rolledBack");
+            return;
+          }
+          if (next === "failed") {
+            setErrorMsg(outcome.error);
+            setPhase("error");
+            return;
+          }
+        } catch (err) {
+          if (err instanceof ApiRequestError && err.status === 404) {
+            setPhase("success");
+            return;
+          }
         }
-      } catch {
-        // server still down; keep polling
       }
       setTimeout(poll, RECONNECT_POLL_MS);
     }
@@ -120,7 +156,7 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
               <span className="text-muted-foreground"> - v{targetVersion}</span>
             )}
           </h2>
-          {(phase === "success" || phase === "error") && (
+          {(phase === "success" || phase === "error" || phase === "rolledBack") && (
             <button
               onClick={onClose}
               className="rounded-md p-1 text-muted-foreground hover:text-foreground"
@@ -180,21 +216,68 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
               </div>
             </div>
           )}
+          {phase === "rolledBack" && (
+            <OutcomeNotice
+              tone="warning"
+              title={t("upgrade.rolledBack", { version: rolledBackTo ?? "" })}
+              detail={errorMsg}
+              supportUrl={supportUrl}
+              onClose={onClose}
+            />
+          )}
           {phase === "error" && (
-            <div className="flex w-full items-center justify-between gap-3">
-              <span className="flex items-center gap-2 text-sm text-destructive">
-                <XCircle className="h-4 w-4" />
-                {t("upgrade.error")}{errorMsg ? `: ${errorMsg}` : ""}
-              </span>
-              <button
-                onClick={onClose}
-                className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-muted"
-              >
-                {t("common:actions.close", { defaultValue: "Close" })}
-              </button>
-            </div>
+            <OutcomeNotice
+              tone="error"
+              title={t("upgrade.error")}
+              detail={errorMsg}
+              supportUrl={supportUrl}
+              onClose={onClose}
+            />
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface OutcomeNoticeProps {
+  tone: "warning" | "error";
+  title: string;
+  detail?: string;
+  supportUrl?: string;
+  onClose: () => void;
+}
+
+function OutcomeNotice({ tone, title, detail, supportUrl, onClose }: OutcomeNoticeProps) {
+  const { t } = useTranslation("system");
+  const Icon = tone === "warning" ? AlertTriangle : XCircle;
+  const toneClass = tone === "warning" ? "text-amber-600 dark:text-amber-400" : "text-destructive";
+  return (
+    <div className="flex w-full flex-col gap-3">
+      <div className={`flex items-start gap-2 text-sm ${toneClass}`}>
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+        <div>
+          <p className="font-medium">{title}</p>
+          {detail && <p className="mt-1 break-words text-xs text-muted-foreground">{detail}</p>}
+        </div>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        {tone === "warning" ? t("upgrade.rolledBackDetail") : t("upgrade.errorDetail")}{" "}
+        {supportUrl ? (
+          <a href={supportUrl} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">
+            {t("upgrade.contactSupport")}
+          </a>
+        ) : (
+          t("upgrade.contactSupport")
+        )}
+      </p>
+      <div className="flex justify-end">
+        <button
+          onClick={onClose}
+          className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-muted"
+        >
+          {t("common:actions.close")}
+        </button>
       </div>
     </div>
   );

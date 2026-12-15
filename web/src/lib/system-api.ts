@@ -37,6 +37,25 @@ export interface NotificationsResponse {
 
 export const getUpdateStatus = () => apiGet<UpdateStatus>("/api/v1/updates");
 
+export type UpgradeState =
+  | "idle"
+  | "running"
+  | "succeeded"
+  | "aborted"
+  | "rolled_back"
+  | "failed";
+
+export interface UpgradeOutcome {
+  state: UpgradeState;
+  fromVersion?: string;
+  toVersion?: string;
+  log?: string[];
+  error?: string;
+}
+
+export const getUpgradeOutcome = () =>
+  apiGet<UpgradeOutcome>("/api/v1/updates/status");
+
 export interface UpgradeEvent {
   type: "log" | "restarting" | "error";
   msg?: string;

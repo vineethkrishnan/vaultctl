@@ -61,6 +61,8 @@ type Dependencies struct {
 	// MailerEnabled reports whether an SMTP mailer is configured. Email
 	// verification and digests are only mounted when this is true.
 	MailerEnabled bool
+	// SupportURL is where the web client sends users when an upgrade fails.
+	SupportURL string
 	// Require2FA mirrors cfg.Require2FA so the client can surface the policy.
 	Require2FA bool
 	// HIBPEnabled mirrors cfg.HIBPEnabled so the client can offer the opt-in
@@ -196,6 +198,7 @@ func NewRouter(deps Dependencies) http.Handler {
 			// One-click in-app upgrade (admin + step-up; disabled by default)
 			if deps.Upgrade != nil {
 				r.With(requireAdmin, requireStepUp).Post("/updates/apply", deps.Upgrade.HandleApply)
+				r.With(requireAdmin).Get("/updates/status", deps.Upgrade.HandleStatus)
 			}
 			if deps.Notification != nil {
 				r.Get("/notifications", deps.Notification.HandleList)
@@ -458,6 +461,7 @@ func configHandler(deps Dependencies) http.HandlerFunc {
 			"commit":           deps.Commit,
 			"goVersion":        deps.GoVersion,
 			"features":         deps.features(),
+			"supportUrl":       deps.SupportURL,
 		})
 	}
 }
