@@ -24,6 +24,9 @@ func deriveSessionKeys(session *Session) (*Keys, error) {
 	if session.APIKey != "" {
 		return nil, errors.New("this command requires a master-password session; VAULTCTL_API_KEY alone cannot decrypt vault items")
 	}
+	if err := checkSessionUsable(session); err != nil {
+		return nil, err
+	}
 	if cached, err := agentFetchKey(); err == nil && cached != nil {
 		keys, err := unlockKeys(session, cached)
 		zeroBytes(cached)
@@ -48,9 +51,23 @@ func deriveSessionKeys(session *Session) (*Keys, error) {
 // stretched key with the user's current KDF parameters from prelogin. The
 // caller owns the returned slice and must zero it.
 func promptStretchedKey(session *Session) ([]byte, error) {
-	preloginRaw, err := httpGet("/auth/prelogin?email="+urlQueryEscape(session.Email), nil)
+	derived, err := promptDerivedKeys(session, "Master password")
 	if err != nil {
 		return nil, err
+	}
+	defer derived.Zero()
+	return append([]byte(nil), derived.StretchedKey...), nil
+}
+
+// promptDerivedKeys asks for the master password and derives every key from
+// it with the user's current KDF parameters. The caller must Zero the result.
+func promptDerivedKeys(session *Session, title string) (clientcrypto.DerivedKeys, error) {
+	if err := checkSessionUsable(session); err != nil {
+		return clientcrypto.DerivedKeys{}, err
+	}
+	preloginRaw, err := httpGet("/auth/prelogin?email="+urlQueryEscape(session.Email), nil)
+	if err != nil {
+		return clientcrypto.DerivedKeys{}, err
 	}
 	var prelogin struct {
 		Salt        string `json:"salt"`
@@ -59,24 +76,19 @@ func promptStretchedKey(session *Session) ([]byte, error) {
 		Parallelism uint8  `json:"parallelism"`
 	}
 	if err := unmarshalJSON(preloginRaw, &prelogin); err != nil {
-		return nil, err
+		return clientcrypto.DerivedKeys{}, err
 	}
 	salt, err := base64.StdEncoding.DecodeString(prelogin.Salt)
 	if err != nil {
-		return nil, fmt.Errorf("decode salt: %w", err)
+		return clientcrypto.DerivedKeys{}, fmt.Errorf("decode salt: %w", err)
 	}
-	password, err := promptPassword("Master password")
+	password, err := promptPassword(title)
 	if err != nil {
-		return nil, err
+		return clientcrypto.DerivedKeys{}, err
 	}
-	derived, err := clientcrypto.DeriveKeys(password, salt, user.KDFParams{
+	return clientcrypto.DeriveKeys(password, salt, user.KDFParams{
 		Iterations: prelogin.Iterations, MemoryKB: prelogin.MemoryKB, Parallelism: prelogin.Parallelism,
 	})
-	if err != nil {
-		return nil, err
-	}
-	defer derived.Zero()
-	return append([]byte(nil), derived.StretchedKey...), nil
 }
 
 func zeroBytes(b []byte) {
