@@ -26,6 +26,17 @@ type UpgradeHandlers struct {
 
 // HandleStatus reports the updater's last upgrade (running, succeeded,
 // rolled back or failed). 404 when no updater is configured.
+//
+// @Summary In-app upgrade outcome
+// @Description State of the last upgrade run by the updater sidecar, read by the web UI after the server restarts.
+// @Tags System
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} UpgradeOutcome
+// @Failure 403 {object} ErrorBody
+// @Failure 404 {object} ErrorBody "no updater configured"
+// @Failure 502 {object} ErrorBody "updater unreachable"
+// @Router /updates/status [get]
 func (h *UpgradeHandlers) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	if h.StatusSource == nil {
 		writeCodedError(w, http.StatusNotFound, "NOT_FOUND", "no updater configured")
