@@ -28,6 +28,42 @@ jobs:
       - name: upgrade, rollback and abort against a real Docker engine
         run: test/upgrade-e2e/run.sh
 
+  cli:
+    name: cli e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_USER: vaultctl
+          POSTGRES_PASSWORD: vaultctl
+          POSTGRES_DB: vaultctl
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+        ports:
+          - 5432:5432
+    env:
+      VAULTCTL_DB_HOST: localhost
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: install the secret service the CLI keeps its session in
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnome-keyring dbus
+
+      - name: run CLI e2e
+        run: test/clie2e/with-keyring.sh go test -tags clie2e -count=1 -v ./test/clie2e/
+
   playwright:
     name: playwright e2e
     runs-on: ubuntu-latest

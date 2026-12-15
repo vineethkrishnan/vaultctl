@@ -47,6 +47,10 @@ run: ## Run the server locally
 test: ## Run all tests with race detector
 	$(GO) test -race -count=1 -coverprofile=$(COVERAGE) ./...
 
+.PHONY: test-cli-e2e
+test-cli-e2e: ## Run the CLI end-to-end suite in a throwaway Linux container (needs docker)
+	test/clie2e/run-in-docker.sh
+
 .PHONY: cover
 cover: test ## Produce HTML coverage report
 	$(GO) tool cover -html=$(COVERAGE) -o coverage.html
