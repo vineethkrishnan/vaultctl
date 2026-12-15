@@ -86,7 +86,7 @@ func stretchedKeyForUnlock(session *Session) ([]byte, error) {
 	if err != nil {
 		return promptStretchedKey(session)
 	}
-	stretchedKey, err := touchIDUnwrap(enrollment.Envelope, "unlock your vaultctl vault")
+	stretchedKey, err := touchIDUnwrap(enrollment.Envelope, "unlock your vault")
 	if err != nil {
 		if !errors.Is(err, errTouchIDDeclined) {
 			_, _ = fmt.Fprintf(os.Stderr, "Touch ID unavailable (%v); using the master password.\n", err)

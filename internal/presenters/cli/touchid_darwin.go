@@ -36,7 +36,10 @@ func touchIDHelper() (string, error) {
 		if self, err = filepath.EvalSymlinks(self); err != nil {
 			return "", err
 		}
-		path = filepath.Join(filepath.Dir(self), touchIDHelperName)
+		path = filepath.Join(filepath.Dir(self), touchIDHelperName+".app", "Contents", "MacOS", "vaultctl")
+		if _, err := os.Stat(path); err != nil {
+			path = filepath.Join(filepath.Dir(self), touchIDHelperName)
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
