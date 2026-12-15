@@ -130,3 +130,36 @@ func TestStepUpDetection(t *testing.T) {
 		t.Error("step-up allowed for api key, auth route or nil session")
 	}
 }
+
+func TestHTTP_AdoptedButExpiredAccessTokenRefreshesAgain(t *testing.T) {
+	keyring.MockInit()
+	useTempConfig(t)
+	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	var refreshCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/refresh" {
+			refreshCalls.Add(1)
+			_, _ = w.Write([]byte(`{"accessToken":"at-fresh","refreshToken":"rt-fresh","refreshExpiresAt":"` + future + `"}`))
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer at-fresh" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv(envServer, srv.URL)
+	t.Setenv(envAPIKey, "")
+
+	if err := SaveSession(&Session{UserID: "u", AccessToken: "at-rotated-expired", RefreshToken: "rt-rotated", RefreshExpiresAt: future}); err != nil {
+		t.Fatalf("seed keychain: %v", err)
+	}
+	stale := &Session{UserID: "u", AccessToken: "at-old", RefreshToken: "rt-old", RefreshExpiresAt: future}
+	if _, err := httpGet("/items", stale); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if refreshCalls.Load() != 1 || stale.RefreshToken != "rt-fresh" {
+		t.Errorf("refresh calls = %d, refresh token = %q; want one real refresh after adopting", refreshCalls.Load(), stale.RefreshToken)
+	}
+}

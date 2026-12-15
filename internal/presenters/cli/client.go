@@ -90,7 +90,7 @@ func do(method, path string, body any, session *Session) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if status == http.StatusUnauthorized && canRefresh(session, path) {
+	for attempt := 0; attempt < maxRefreshAttempts && status == http.StatusUnauthorized && canRefresh(session, path); attempt++ {
 		if err := refreshSession(session); err != nil {
 			return nil, err
 		}
@@ -141,6 +141,11 @@ func newAPIRequest(method, path string, body any, session *Session) (*http.Reque
 	}
 	return req, nil
 }
+
+// maxRefreshAttempts is two because the first refresh may only adopt tokens
+// another process rotated earlier, whose access token can itself have expired;
+// the second attempt then refreshes for real.
+const maxRefreshAttempts = 2
 
 func resend(req *http.Request, bearer string) (int, []byte, error) {
 	req.Header.Set("Authorization", "Bearer "+bearer)
