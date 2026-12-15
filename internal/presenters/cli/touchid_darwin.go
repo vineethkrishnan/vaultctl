@@ -18,28 +18,34 @@ import (
 
 const (
 	touchIDHelperName      = "vaultctl-touchid"
-	touchIDHelperEnv       = "VAULTCTL_TOUCHID_HELPER"
 	touchIDExitUnavailable = 3
 	touchIDExitDeclined    = 4
 )
 
-// touchIDHelper finds the Secure Enclave helper next to the vaultctl binary.
-// It must belong to the current user or root and be writable by nobody else,
-// because whoever can replace it receives the stretched key on enable.
+// locateTouchIDHelper is the Secure Enclave helper next to the vaultctl
+// binary. It is never taken from the environment: whatever runs as the helper
+// receives the stretched key on enable.
+var locateTouchIDHelper = func() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return "", err
+	}
+	bundled := filepath.Join(filepath.Dir(self), touchIDHelperName+".app", "Contents", "MacOS", "vaultctl")
+	if _, err := os.Stat(bundled); err == nil {
+		return bundled, nil
+	}
+	return filepath.Join(filepath.Dir(self), touchIDHelperName), nil
+}
+
+// touchIDHelper refuses a helper that someone other than the current user or
+// root could have replaced.
 func touchIDHelper() (string, error) {
-	path := os.Getenv(touchIDHelperEnv)
-	if path == "" {
-		self, err := os.Executable()
-		if err != nil {
-			return "", err
-		}
-		if self, err = filepath.EvalSymlinks(self); err != nil {
-			return "", err
-		}
-		path = filepath.Join(filepath.Dir(self), touchIDHelperName+".app", "Contents", "MacOS", "vaultctl")
-		if _, err := os.Stat(path); err != nil {
-			path = filepath.Join(filepath.Dir(self), touchIDHelperName)
-		}
+	path, err := locateTouchIDHelper()
+	if err != nil {
+		return "", err
 	}
 	info, err := os.Stat(path)
 	if err != nil {

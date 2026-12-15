@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,6 +135,9 @@ func newTouchIDCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := confirmTouchIDUnwraps(envelope, stretchedKey); err != nil {
+				return err
+			}
 			if err := saveTouchIDEnrollment(touchIDEnrollment{
 				Version: 1, UserID: session.UserID, Server: ServerURL(), Envelope: envelope,
 			}); err != nil {
@@ -175,6 +179,20 @@ func newTouchIDCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// confirmTouchIDUnwraps asks for a finger once while enabling, so a helper or
+// enclave that cannot give the key back fails here and not at the next unlock.
+func confirmTouchIDUnwraps(envelope, stretchedKey []byte) error {
+	unwrapped, err := touchIDUnwrap(envelope, "turn on Touch ID unlock")
+	if err != nil {
+		return err
+	}
+	defer zeroBytes(unwrapped)
+	if subtle.ConstantTimeCompare(unwrapped, stretchedKey) != 1 {
+		return errors.New("touch id returned a different key; not enabled")
+	}
+	return nil
 }
 
 func requirePasswordSession() (*Session, error) {
