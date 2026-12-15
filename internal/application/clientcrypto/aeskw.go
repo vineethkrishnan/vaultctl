@@ -17,6 +17,54 @@ var ErrAESKWIntegrity = errors.New("clientcrypto: AES-KW integrity check failed"
 // defaultIV is the default initial value from RFC 3394 §2.2.3.1.
 var defaultIV = [8]byte{0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6}
 
+// ErrAESKWPlaintextSize is returned when the key to wrap is empty or not a
+// multiple of the 8-byte AES-KW block.
+var ErrAESKWPlaintextSize = errors.New("clientcrypto: AES-KW plaintext must be a non-empty multiple of 8 bytes")
+
+// AESKeyWrap implements the AES Key Wrap algorithm from RFC 3394 / NIST
+// SP 800-38F, the inverse of AESKeyUnwrap. It matches the web client's
+// aesKeyWrap: the integrity value A goes in Tag, R1..Rn in Ciphertext.
+func AESKeyWrap(kek, plaintext []byte) (domaincrypto.EncryptedBlob, error) {
+	if len(kek) != 32 {
+		return domaincrypto.EncryptedBlob{}, ErrInvalidKeySize
+	}
+	if len(plaintext) == 0 || len(plaintext)%8 != 0 {
+		return domaincrypto.EncryptedBlob{}, ErrAESKWPlaintextSize
+	}
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return domaincrypto.EncryptedBlob{}, err
+	}
+
+	n := len(plaintext) / 8
+	a := defaultIV
+	r := make([]byte, len(plaintext))
+	copy(r, plaintext)
+
+	var buf [16]byte
+	for j := 0; j <= 5; j++ {
+		for i := 1; i <= n; i++ {
+			copy(buf[:8], a[:])
+			copy(buf[8:], r[(i-1)*8:i*8])
+			block.Encrypt(buf[:], buf[:])
+			copy(a[:], buf[:8])
+
+			var tBytes [8]byte
+			binary.BigEndian.PutUint64(tBytes[:], uint64(n*j+i))
+			for k := 0; k < 8; k++ {
+				a[k] ^= tBytes[k]
+			}
+			copy(r[(i-1)*8:i*8], buf[8:])
+		}
+	}
+	return domaincrypto.EncryptedBlob{
+		Version:    domaincrypto.V1,
+		Alg:        domaincrypto.AlgAES256KW,
+		Ciphertext: r,
+		Tag:        a[:],
+	}, nil
+}
+
 // AESKeyUnwrap implements the AES Key Unwrap algorithm from RFC 3394 / NIST
 // SP 800-38F. It expects a 32-byte KEK and an EncryptedBlob with AlgAES256KW.
 // The blob's Tag field carries the 8-byte integrity check value (A) and

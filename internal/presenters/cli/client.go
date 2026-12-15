@@ -77,7 +77,43 @@ func (e *APIError) Error() string {
 // do executes an HTTP request against /api/v1{path}, decoding the JSON body
 // on success and surfacing a structured APIError on non-2xx.
 func do(method, path string, body any, session *Session) ([]byte, error) {
-	url := ServerURL() + "/api/v1" + path
+	if !strings.HasPrefix(path, "/auth/") {
+		if err := checkSessionUsable(session); err != nil {
+			return nil, err
+		}
+	}
+	req, err := newAPIRequest(method, path, body, session)
+	if err != nil {
+		return nil, err
+	}
+	status, responseBody, err := send(req)
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 0; attempt < maxRefreshAttempts && status == http.StatusUnauthorized && canRefresh(session, path); attempt++ {
+		if err := refreshSession(session); err != nil {
+			return nil, err
+		}
+		if status, responseBody, err = resend(req, session.AccessToken); err != nil {
+			return nil, err
+		}
+	}
+	if isStepUpRequired(status, responseBody) && canStepUp(session, path) {
+		elevatedToken, err := stepUp(session)
+		if err != nil {
+			return nil, err
+		}
+		if status, responseBody, err = resend(req, elevatedToken); err != nil {
+			return nil, err
+		}
+	}
+	if status < 200 || status >= 300 {
+		return responseBody, parseAPIError(status, responseBody)
+	}
+	return responseBody, nil
+}
+
+func newAPIRequest(method, path string, body any, session *Session) (*http.Request, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -86,7 +122,7 @@ func do(method, path string, body any, session *Session) ([]byte, error) {
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, url, reader)
+	req, err := http.NewRequest(method, ServerURL()+"/api/v1"+path, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -94,37 +130,33 @@ func do(method, path string, body any, session *Session) ([]byte, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	if session != nil {
-		switch {
-		case session.APIKey != "":
-			req.Header.Set("Authorization", "Bearer "+session.APIKey)
-		case session.AccessToken != "":
-			req.Header.Set("Authorization", "Bearer "+session.AccessToken)
-		}
+	if session == nil {
+		return req, nil
 	}
-	status, responseBody, err := send(req)
-	if err != nil {
-		return nil, err
-	}
-	if status == http.StatusUnauthorized && canRefresh(session, path) {
-		if err := refreshSession(session); err != nil {
-			return nil, err
-		}
+	switch {
+	case session.APIKey != "":
+		req.Header.Set("Authorization", "Bearer "+session.APIKey)
+	case session.AccessToken != "":
 		req.Header.Set("Authorization", "Bearer "+session.AccessToken)
-		if req.GetBody != nil {
-			if req.Body, err = req.GetBody(); err != nil {
-				return nil, err
-			}
-		}
-		status, responseBody, err = send(req)
+	}
+	return req, nil
+}
+
+// maxRefreshAttempts is two because the first refresh may only adopt tokens
+// another process rotated earlier, whose access token can itself have expired;
+// the second attempt then refreshes for real.
+const maxRefreshAttempts = 2
+
+func resend(req *http.Request, bearer string) (int, []byte, error) {
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	if req.GetBody != nil {
+		body, err := req.GetBody()
 		if err != nil {
-			return nil, err
+			return 0, nil, err
 		}
+		req.Body = body
 	}
-	if status < 200 || status >= 300 {
-		return responseBody, parseAPIError(status, responseBody)
-	}
-	return responseBody, nil
+	return send(req)
 }
 
 func send(req *http.Request) (int, []byte, error) {
@@ -150,13 +182,18 @@ func canRefresh(session *Session, path string) bool {
 	return !strings.HasPrefix(path, "/auth/")
 }
 
-// ErrSessionExpired is returned when the refresh token itself was rejected,
-// which means the user has to log in again.
-var ErrSessionExpired = errors.New("session expired; run `vaultctl login`")
-
 // refreshSession rotates the access/refresh token pair and persists the new
 // pair in the keychain so the next invocation starts from the fresh tokens.
 func refreshSession(session *Session) error {
+	unlock, err := lockRefresh()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if adopted, err := adoptRotatedTokens(session); err != nil || adopted {
+		return err
+	}
+
 	raw, err := json.Marshal(map[string]string{"refreshToken": session.RefreshToken})
 	if err != nil {
 		return err
@@ -172,7 +209,7 @@ func refreshSession(session *Session) error {
 		return err
 	}
 	if status == http.StatusUnauthorized {
-		return ErrSessionExpired
+		return refreshRejectedError(session)
 	}
 	if status < 200 || status >= 300 {
 		return parseAPIError(status, responseBody)

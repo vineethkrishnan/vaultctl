@@ -113,9 +113,9 @@ func LoadSession() (*Session, error) {
 		}
 		return nil, fmt.Errorf("keychain: %w", err)
 	}
-	var tokens sessionTokens
-	if err := json.Unmarshal([]byte(raw), &tokens); err != nil {
-		return nil, fmt.Errorf("decode session tokens: %w", err)
+	tokens, err := decodeSessionTokens(raw)
+	if err != nil {
+		return nil, err
 	}
 	session, err := readSessionFile()
 	if err != nil {
@@ -133,6 +133,22 @@ func LoadSession() (*Session, error) {
 	session.RefreshToken = tokens.RefreshToken
 	session.RefreshExpiresAt = tokens.RefreshExpiresAt
 	return session, nil
+}
+
+func loadSessionTokens() (sessionTokens, error) {
+	raw, err := keyring.Get(keychainService, keychainUser)
+	if err != nil {
+		return sessionTokens{}, err
+	}
+	return decodeSessionTokens(raw)
+}
+
+func decodeSessionTokens(raw string) (sessionTokens, error) {
+	var tokens sessionTokens
+	if err := json.Unmarshal([]byte(raw), &tokens); err != nil {
+		return sessionTokens{}, fmt.Errorf("decode session tokens: %w", err)
+	}
+	return tokens, nil
 }
 
 func readSessionFile() (*Session, error) {
