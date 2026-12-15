@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/vineethkrishnan/vaultctl/internal/infrastructure/upgrade"
 )
@@ -35,9 +36,27 @@ func (h *UpgradeHandlers) HandleStatus(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadGateway, "UPDATER_UNREACHABLE", err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
+	var outcome UpgradeOutcome
+	if err := json.Unmarshal(raw, &outcome); err != nil {
+		writeCodedError(w, http.StatusBadGateway, "UPDATER_UNREACHABLE", "unreadable updater status")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(raw)
+	writeJSON(w, http.StatusOK, outcome)
+}
+
+// UpgradeOutcome is the part of the updater status the browser sees. The
+// failed container's log stays on the updater for the operator, since
+// server output can carry connection details.
+type UpgradeOutcome struct {
+	State       string    `json:"state"`
+	FromVersion string    `json:"fromVersion,omitempty"`
+	ToVersion   string    `json:"toVersion,omitempty"`
+	Step        string    `json:"step,omitempty"`
+	StartedAt   time.Time `json:"startedAt,omitzero"`
+	FinishedAt  time.Time `json:"finishedAt,omitzero"`
+	Log         []string  `json:"log,omitempty"`
+	Error       string    `json:"error,omitempty"`
 }
 
 // HandleApply streams the upgrade process as SSE events over the response body.

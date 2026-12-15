@@ -28,13 +28,17 @@ var (
 )
 
 const (
-	versionLabel     = "org.opencontainers.image.version"
-	previousSuffix   = "-previous"
-	backupsKept      = 5
-	restoreDumpDir   = "/tmp"
-	restoreDumpName  = "vaultctl-restore.dump"
-	healthPollPeriod = 2 * time.Second
-	failureLogLines  = 80
+	versionLabel   = "org.opencontainers.image.version"
+	previousSuffix = "-previous"
+	backupsKept    = 5
+	floatingTag    = "latest"
+	// composeImageLabel is how docker compose remembers which image a
+	// container was created from; a stale value makes compose recreate it.
+	composeImageLabel = "com.docker.compose.image"
+	restoreDumpDir    = "/tmp"
+	restoreDumpName   = "vaultctl-restore.dump"
+	healthPollPeriod  = 2 * time.Second
+	failureLogLines   = 80
 )
 
 // Docker is the slice of the engine API the upgrade needs.
@@ -42,11 +46,12 @@ type Docker interface {
 	InspectContainer(ctx context.Context, name string) (dockerapi.Container, error)
 	InspectImage(ctx context.Context, ref string) (dockerapi.Image, error)
 	PullImage(ctx context.Context, repo, tag string) error
+	TagImage(ctx context.Context, source, repo, tag string) error
 	StopContainer(ctx context.Context, id string, timeout time.Duration) error
 	StartContainer(ctx context.Context, id string) error
 	RenameContainer(ctx context.Context, id, name string) error
 	RemoveContainer(ctx context.Context, id string) error
-	CreateLike(ctx context.Context, template dockerapi.Container, name, image string, oldImage dockerapi.Image) (string, error)
+	CreateLike(ctx context.Context, template dockerapi.Container, name, image string, oldImage dockerapi.Image, labelOverrides map[string]string) (string, error)
 	Exec(ctx context.Context, id, user string, cmd []string, stdout io.Writer) (int, string, error)
 	CopyFile(ctx context.Context, id, dir, name string, content io.Reader, size int64) error
 	LogTail(ctx context.Context, id string, lines int) (string, error)
@@ -116,6 +121,15 @@ func (u *Updater) run(ctx context.Context, target string) {
 		u.status.finish(StateAborted, err.Error())
 		return
 	}
+	if err := u.stopAndBackup(ctx, &plan); err != nil {
+		u.status.step("Stopped before changing anything: " + err.Error())
+		if restartErr := u.restartPrevious(ctx, plan); restartErr != nil {
+			u.status.finish(StateFailed, fmt.Sprintf("%v; restarting vaultctl %s failed: %v", err, plan.fromVersion, restartErr))
+			return
+		}
+		u.status.finish(StateAborted, err.Error())
+		return
+	}
 	newID, err := u.swap(ctx, plan)
 	if err == nil {
 		u.status.step(fmt.Sprintf("vaultctl %s is running", target))
@@ -139,6 +153,7 @@ type plan struct {
 	target      string
 	fromVersion string
 	oldImage    dockerapi.Image
+	newImageID  string
 	backupPath  string
 	dbUser      string
 	dbName      string
@@ -163,6 +178,9 @@ func (u *Updater) prepare(ctx context.Context, target string) (plan, error) {
 		return plan{}, fmt.Errorf("already running %s", target)
 	}
 	repo := imageRepo(app.ConfigImage())
+	if app.ConfigImage() != repo+":"+floatingTag {
+		return plan{}, fmt.Errorf("the server runs %s; set VAULTCTL_VERSION=%s so docker compose keeps the upgraded version on its next run", app.ConfigImage(), floatingTag)
+	}
 
 	u.status.step(fmt.Sprintf("Downloading %s:%s", repo, target))
 	if err := u.docker.PullImage(ctx, repo, target); err != nil {
@@ -182,17 +200,46 @@ func (u *Updater) prepare(ctx context.Context, target string) (plan, error) {
 	}
 	p := plan{
 		app: app, db: db, repo: repo, target: target, fromVersion: from,
-		oldImage: oldImage,
-		dbUser:   envValue(db.Env(), "POSTGRES_USER", "postgres"),
+		oldImage: oldImage, newImageID: newImage.ID,
+		dbUser: envValue(db.Env(), "POSTGRES_USER", "postgres"),
 	}
 	p.dbName = envValue(db.Env(), "POSTGRES_DB", p.dbUser)
-
-	u.status.step("Backing up the database")
-	if p.backupPath, err = u.backup(ctx, p); err != nil {
-		return plan{}, fmt.Errorf("database backup: %w", err)
-	}
-	u.status.update(func(status *Status) { status.Backup = filepath.Base(p.backupPath) })
 	return p, nil
+}
+
+// stopAndBackup stops the old server before the dump, so a rollback never
+// undoes writes (a revoked session, a changed password) made after it.
+func (u *Updater) stopAndBackup(ctx context.Context, p *plan) error {
+	u.status.update(func(status *Status) { status.ServerDown = true })
+	u.status.step(fmt.Sprintf("Stopping vaultctl %s", p.fromVersion))
+	if err := u.docker.StopContainer(ctx, p.app.ID, u.cfg.StopTimeout); err != nil {
+		return err
+	}
+	u.status.step("Backing up the database")
+	backupPath, err := u.backup(ctx, *p)
+	if err != nil {
+		return fmt.Errorf("database backup: %w", err)
+	}
+	p.backupPath = backupPath
+	u.status.update(func(status *Status) { status.Backup = filepath.Base(backupPath) })
+	return nil
+}
+
+func (u *Updater) restartPrevious(ctx context.Context, p plan) error {
+	u.status.step(fmt.Sprintf("Starting vaultctl %s again", p.fromVersion))
+	current, err := u.docker.InspectContainer(ctx, p.app.ID)
+	if err != nil {
+		return err
+	}
+	if current.Name != u.cfg.AppContainer {
+		if err := u.docker.RenameContainer(ctx, p.app.ID, u.cfg.AppContainer); err != nil {
+			return fmt.Errorf("rename previous container back: %w", err)
+		}
+	}
+	if err := u.docker.StartContainer(ctx, p.app.ID); err != nil {
+		return fmt.Errorf("start previous container: %w", err)
+	}
+	return u.waitHealthy(ctx, p.app.ID, p.fromVersion)
 }
 
 func (u *Updater) backup(ctx context.Context, p plan) (string, error) {
@@ -200,7 +247,7 @@ func (u *Updater) backup(ctx context.Context, p plan) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, fmt.Sprintf("pre-upgrade-%s-to-%s-%s.dump", p.fromVersion, p.target, u.now().UTC().Format("20060102T150405Z")))
+	path := filepath.Join(dir, fmt.Sprintf("pre-upgrade-%s-%s-to-%s.dump", u.now().UTC().Format("20060102T150405Z"), p.fromVersion, p.target))
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // path built from the data dir
 	if err != nil {
 		return "", err
@@ -223,21 +270,20 @@ func (u *Updater) backup(ctx context.Context, p plan) (string, error) {
 		_ = os.Remove(path)
 		return "", err
 	}
-	pruneBackups(dir, backupsKept)
+	pruneBackups(dir, backupsKept, path)
 	return path, nil
 }
 
 func (u *Updater) swap(ctx context.Context, p plan) (string, error) {
-	u.status.update(func(status *Status) { status.ServerDown = true })
-	u.status.step(fmt.Sprintf("Stopping vaultctl %s", p.fromVersion))
-	if err := u.docker.StopContainer(ctx, p.app.ID, u.cfg.StopTimeout); err != nil {
-		return "", err
-	}
 	if err := u.docker.RenameContainer(ctx, p.app.ID, u.cfg.AppContainer+previousSuffix); err != nil {
 		return "", err
 	}
 	u.status.step(fmt.Sprintf("Starting vaultctl %s", p.target))
-	newID, err := u.docker.CreateLike(ctx, p.app, u.cfg.AppContainer, p.repo+":"+p.target, p.oldImage)
+	if err := u.docker.TagImage(ctx, p.repo+":"+p.target, p.repo, floatingTag); err != nil {
+		return "", err
+	}
+	newID, err := u.docker.CreateLike(ctx, p.app, u.cfg.AppContainer, p.app.ConfigImage(), p.oldImage,
+		map[string]string{composeImageLabel: p.newImageID})
 	if err != nil {
 		return "", err
 	}
@@ -265,18 +311,14 @@ func (u *Updater) rollback(ctx context.Context, p plan, newID string) error {
 			return fmt.Errorf("remove new container: %w", err)
 		}
 	}
+	if err := u.docker.TagImage(ctx, p.oldImage.ID, p.repo, floatingTag); err != nil {
+		return fmt.Errorf("point %s:%s back at vaultctl %s: %w", p.repo, floatingTag, p.fromVersion, err)
+	}
 	u.status.step("Restoring the database from the pre-upgrade backup")
 	if err := u.restore(ctx, p); err != nil {
 		return fmt.Errorf("restore database: %w", err)
 	}
-	u.status.step(fmt.Sprintf("Starting vaultctl %s again", p.fromVersion))
-	if err := u.docker.RenameContainer(ctx, p.app.ID, u.cfg.AppContainer); err != nil {
-		return fmt.Errorf("rename previous container back: %w", err)
-	}
-	if err := u.docker.StartContainer(ctx, p.app.ID); err != nil {
-		return fmt.Errorf("start previous container: %w", err)
-	}
-	return u.waitHealthy(ctx, p.app.ID, p.fromVersion)
+	return u.restartPrevious(ctx, p)
 }
 
 // restore keeps the database the failed version touched under a new name
@@ -405,14 +447,18 @@ func quoteLiteral(value string) string {
 	return `'` + strings.ReplaceAll(value, `'`, `''`) + `'`
 }
 
-func pruneBackups(dir string, keep int) {
+// pruneBackups relies on the timestamp leading each file name, so name
+// order is age order; current is never removed.
+func pruneBackups(dir string, keep int, current string) {
 	entries, err := filepath.Glob(filepath.Join(dir, "pre-upgrade-*.dump"))
 	if err != nil || len(entries) <= keep {
 		return
 	}
 	sort.Strings(entries)
 	for _, stale := range entries[:len(entries)-keep] {
-		_ = os.Remove(stale)
+		if stale != current {
+			_ = os.Remove(stale)
+		}
 	}
 }
 

@@ -82,6 +82,9 @@ docker exec upe2e-api /usr/local/bin/vaultctl --version | grep -q 1.1.0 || fail 
 [ "$(psql_db 'SELECT v FROM upgrade_marker')" = before-upgrades ] || fail "marker lost by a good upgrade"
 docker inspect upe2e-api-previous >/dev/null 2>&1 && fail "previous container not removed"
 api_before="$(docker inspect --format '{{.Id}}' upe2e-api)"
+"${compose[@]}" up -d vaultctl >/dev/null 2>&1
+[ "$(docker inspect --format '{{.Id}}' upe2e-api)" = "$api_before" ] || fail "docker compose up recreated the upgraded container"
+[ "$(app_version)" = 1.1.0 ] || fail "docker compose up moved the server off 1.1.0"
 
 echo "== broken release 1.1.0 -> 1.2.0 must roll back"
 psql_db "INSERT INTO upgrade_marker VALUES ('written-on-1.1.0')"
@@ -91,6 +94,8 @@ status="$(updater http://127.0.0.1:18090/v1/status)"
 echo "$status" | grep -q 'broken release' || fail "failure log of the broken container not captured"
 wait_for "1.1.0 healthy again" '[ "$(docker inspect --format "{{.State.Health.Status}}" upe2e-api)" = healthy ]'
 [ "$(app_version)" = 1.1.0 ] || fail "app runs $(app_version) after rollback"
+latest_version="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' $registry:latest)"
+[ "$latest_version" = 1.1.0 ] || fail "latest points at $latest_version after rollback"
 [ "$(docker inspect --format '{{.Id}}' upe2e-api)" = "$api_before" ] || fail "rollback did not reuse the previous container"
 rows="$(psql_db 'SELECT count(*) FROM upgrade_marker')" || fail "marker table not restored"
 [ "$rows" = 2 ] || fail "expected 2 marker rows after restore, got $rows"

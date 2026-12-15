@@ -190,6 +190,11 @@ func (c *Client) PullImage(ctx context.Context, repo, tag string) error {
 	}
 }
 
+// TagImage points repo:tag at source (an image ID or reference).
+func (c *Client) TagImage(ctx context.Context, source, repo, tag string) error {
+	return c.call(ctx, http.MethodPost, "/images/"+source+"/tag", url.Values{"repo": {repo}, "tag": {tag}}, nil, nil)
+}
+
 func (c *Client) StopContainer(ctx context.Context, id string, timeout time.Duration) error {
 	return c.call(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/stop",
 		url.Values{"t": {fmt.Sprint(int(timeout.Seconds()))}}, nil, nil)
@@ -211,8 +216,21 @@ func (c *Client) RemoveContainer(ctx context.Context, id string) error {
 // and networks as template, running image instead. Values the template only
 // inherited from oldImage are dropped, so the new image's own defaults (user,
 // command, environment, health check, version label) take effect.
-func (c *Client) CreateLike(ctx context.Context, template Container, name, image string, oldImage Image) (string, error) {
+func (c *Client) CreateLike(ctx context.Context, template Container, name, image string, oldImage Image, labelOverrides map[string]string) (string, error) {
 	config := withoutImageDefaults(template.Config, oldImage.ConfigRaw)
+	if len(labelOverrides) > 0 {
+		var labels map[string]string
+		_ = json.Unmarshal(config["Labels"], &labels)
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		for key, value := range labelOverrides {
+			if _, present := labels[key]; present {
+				labels[key] = value
+			}
+		}
+		config["Labels"], _ = json.Marshal(labels)
+	}
 	imageJSON, _ := json.Marshal(image)
 	config["Image"] = imageJSON
 	if hostname, ok := config["Hostname"]; ok && strings.HasPrefix(template.ID, strings.Trim(string(hostname), `"`)) {

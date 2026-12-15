@@ -28,16 +28,17 @@ type fakeContainer struct {
 }
 
 type fakeDocker struct {
-	containers  map[string]*fakeContainer
-	images      map[string]string
-	nextID      int
-	calls       []string
-	execFail    map[string]int
-	newHealth   string
-	newVersion  string
-	newExits    bool
-	pullErr     error
-	copiedBytes int64
+	containers     map[string]*fakeContainer
+	images         map[string]string
+	nextID         int
+	calls          []string
+	execFail       map[string]int
+	newHealth      string
+	newVersion     string
+	newExits       bool
+	pullErr        error
+	copiedBytes    int64
+	labelOverrides map[string]string
 }
 
 func newFakeDocker() *fakeDocker {
@@ -75,7 +76,7 @@ func (f *fakeDocker) InspectContainer(_ context.Context, name string) (dockerapi
 	imageJSON, _ := json.Marshal(container.image)
 	envJSON, _ := json.Marshal([]string{"POSTGRES_USER=vaultctl", "POSTGRES_DB=vaultctl"})
 	inspected := dockerapi.Container{
-		ID: container.id, Name: container.name, Image: container.image,
+		ID: container.id, Name: container.name, Image: "id-" + f.images[container.image],
 		Config: map[string]json.RawMessage{"Image": imageJSON, "Env": envJSON},
 	}
 	inspected.State.Running = container.running
@@ -88,12 +89,20 @@ func (f *fakeDocker) InspectContainer(_ context.Context, name string) (dockerapi
 	return inspected, nil
 }
 
-func (f *fakeDocker) InspectImage(_ context.Context, ref string) (dockerapi.Image, error) {
+func (f *fakeDocker) resolveImage(ref string) (string, bool) {
+	if version, ok := strings.CutPrefix(ref, "id-"); ok {
+		return version, true
+	}
 	version, ok := f.images[ref]
+	return version, ok
+}
+
+func (f *fakeDocker) InspectImage(_ context.Context, ref string) (dockerapi.Image, error) {
+	version, ok := f.resolveImage(ref)
 	if !ok {
 		return dockerapi.Image{}, dockerapi.ErrNotFound
 	}
-	image := dockerapi.Image{ID: "sha:" + ref}
+	image := dockerapi.Image{ID: "id-" + version}
 	image.Config.Labels = map[string]string{versionLabel: version}
 	return image, nil
 }
@@ -101,6 +110,16 @@ func (f *fakeDocker) InspectImage(_ context.Context, ref string) (dockerapi.Imag
 func (f *fakeDocker) PullImage(_ context.Context, repo, tag string) error {
 	f.calls = append(f.calls, "pull "+repo+":"+tag)
 	return f.pullErr
+}
+
+func (f *fakeDocker) TagImage(_ context.Context, source, repo, tag string) error {
+	f.calls = append(f.calls, "tag "+source+" "+repo+":"+tag)
+	version, ok := f.resolveImage(source)
+	if !ok {
+		return dockerapi.ErrNotFound
+	}
+	f.images[repo+":"+tag] = version
+	return nil
 }
 
 func (f *fakeDocker) StopContainer(_ context.Context, id string, _ time.Duration) error {
@@ -128,7 +147,8 @@ func (f *fakeDocker) RemoveContainer(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *fakeDocker) CreateLike(_ context.Context, _ dockerapi.Container, name, image string, _ dockerapi.Image) (string, error) {
+func (f *fakeDocker) CreateLike(_ context.Context, _ dockerapi.Container, name, image string, _ dockerapi.Image, labelOverrides map[string]string) (string, error) {
+	f.labelOverrides = labelOverrides
 	f.nextID++
 	id := fmt.Sprintf("new-%d", f.nextID)
 	f.calls = append(f.calls, "create "+name+" "+image)
@@ -199,11 +219,14 @@ func TestUpgradeSucceeds(t *testing.T) {
 	if status.State != StateSucceeded || status.FromVersion != "1.0.0" || status.ToVersion != "1.1.0" {
 		t.Fatalf("status = %+v", status)
 	}
-	if !hasCall(docker, "pull ghcr.io/o/vaultctl:1.1.0") || !hasCall(docker, "create vaultctl-api ghcr.io/o/vaultctl:1.1.0") || !hasCall(docker, "remove app-1") {
+	if !hasCall(docker, "pull ghcr.io/o/vaultctl:1.1.0") || !hasCall(docker, "create vaultctl-api ghcr.io/o/vaultctl:latest") || !hasCall(docker, "remove app-1") {
 		t.Errorf("calls = %v", docker.calls)
 	}
 	if hasCall(docker, "copy ") {
 		t.Error("database restored on a successful upgrade")
+	}
+	if docker.labelOverrides[composeImageLabel] != "id-1.1.0" {
+		t.Errorf("compose image label not pointed at the new image: %v", docker.labelOverrides)
 	}
 	backups, _ := filepath.Glob(filepath.Join(updater.cfg.DataDir, "backups", "*.dump"))
 	if len(backups) != 1 {
@@ -228,6 +251,9 @@ func TestUpgradeRollsBackWhenNewVersionCrashes(t *testing.T) {
 			t.Errorf("missing call %q in %v", want, docker.calls)
 		}
 	}
+	if docker.images["ghcr.io/o/vaultctl:latest"] != "1.0.0" {
+		t.Errorf("latest still points at the failed release: %v", docker.images)
+	}
 	if docker.copiedBytes != int64(len("PGDMP-fake")) {
 		t.Errorf("restored %d bytes", docker.copiedBytes)
 	}
@@ -245,15 +271,61 @@ func TestUpgradeRollsBackWhenNewContainerRunsWrongVersion(t *testing.T) {
 	}
 }
 
-func TestUpgradeAbortsWithoutTouchingTheServerWhenBackupFails(t *testing.T) {
+func TestBackupFailureRestartsTheOldServerAndAborts(t *testing.T) {
 	docker := newFakeDocker()
 	docker.execFail["pg_dump"] = 1
 	status := runToEnd(t, newTestUpdater(t, docker), "1.1.0")
 	if status.State != StateAborted || !strings.Contains(status.Error, "database backup") {
 		t.Fatalf("status = %+v", status)
 	}
-	if hasCall(docker, "stop ") || hasCall(docker, "create ") {
-		t.Errorf("server touched: %v", docker.calls)
+	if hasCall(docker, "create ") || hasCall(docker, "copy ") {
+		t.Errorf("server replaced or database restored: %v", docker.calls)
+	}
+	if app := docker.containers["app-1"]; app.name != "vaultctl-api" || !app.running {
+		t.Errorf("old server not running again: %+v", app)
+	}
+}
+
+func TestBackupIsTakenAfterTheServerStops(t *testing.T) {
+	docker := newFakeDocker()
+	runToEnd(t, newTestUpdater(t, docker), "1.1.0")
+	stop := slices.IndexFunc(docker.calls, func(call string) bool { return call == "stop app-1" })
+	dump := slices.IndexFunc(docker.calls, func(call string) bool { return strings.HasPrefix(call, "exec db-1 pg_dump") })
+	if stop < 0 || dump < 0 || stop > dump {
+		t.Errorf("dump must follow the stop: %v", docker.calls)
+	}
+}
+
+func TestPruneKeepsNewestBackupsRegardlessOfVersionNames(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{
+		"pre-upgrade-20260101T000000Z-1.9.0-to-1.9.1.dump",
+		"pre-upgrade-20260201T000000Z-1.9.1-to-1.9.2.dump",
+		"pre-upgrade-20260301T000000Z-1.10.0-to-1.10.1.dump",
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := filepath.Join(dir, names[2])
+	pruneBackups(dir, 1, current)
+	if _, err := os.Stat(current); err != nil {
+		t.Errorf("newest backup removed: %v", err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*.dump"))
+	if len(left) != 1 {
+		t.Errorf("left = %v", left)
+	}
+}
+
+func TestUpgradeRefusesAPinnedImage(t *testing.T) {
+	docker := newFakeDocker()
+	docker.containers["app-1"].image = "ghcr.io/o/vaultctl:1.0.0"
+	docker.images["ghcr.io/o/vaultctl:1.0.0"] = "1.0.0"
+	status := runToEnd(t, newTestUpdater(t, docker), "1.1.0")
+	if status.State != StateAborted || !strings.Contains(status.Error, "VAULTCTL_VERSION=latest") || hasCall(docker, "pull ") {
+		t.Fatalf("status = %+v calls = %v", status, docker.calls)
 	}
 }
 
