@@ -40,12 +40,16 @@ func TestClassify(t *testing.T) {
 	}
 }
 
-func TestLastLine(t *testing.T) {
-	out := []byte("hello\r\n\x1b[32mEnter\x1b[0m password: ")
-	if got := LastLine(out); got != "Enter password:" {
-		t.Errorf("got %q", got)
+func TestPromptLine(t *testing.T) {
+	cases := map[string]string{
+		"hello\r\n\x1b[32mEnter\x1b[0m password: ": "Enter password:",
+		"Enter your OTP token:\r\n":                "Enter your OTP token:",
+		"done\r\n":                                 "done",
+		"\r\n \r\n":                                "",
 	}
-	if got := LastLine([]byte("done\r\n")); got != "" {
-		t.Errorf("trailing newline should give empty, got %q", got)
+	for output, want := range cases {
+		if got := PromptLine([]byte(output)); got != want {
+			t.Errorf("PromptLine(%q) = %q, want %q", output, got, want)
+		}
 	}
 }

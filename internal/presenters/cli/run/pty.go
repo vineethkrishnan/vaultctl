@@ -238,10 +238,10 @@ func (s *promptSession) evaluate(now time.Time) {
 	switch {
 	case secret && quiet >= secretSettle && !s.isEmptyAftermath():
 		s.tailHandled = true
-		s.handle(Classify(LastLine(s.tail), true), true)
+		s.handle(Classify(PromptLine(s.tail), true), true)
 	case !secret && quiet >= visibleSettle && len(s.tail) > 0 && s.tail[len(s.tail)-1] != '\n':
 		s.tailHandled = true
-		if kind := Classify(LastLine(s.tail), false); kind != KindNone {
+		if kind := Classify(PromptLine(s.tail), false); kind != KindNone {
 			s.handle(kind, false)
 		}
 	}
@@ -345,7 +345,7 @@ func (s *promptSession) recordInput(input []byte) {
 func (s *promptSession) closeCapture() {
 	kind := s.captureKind
 	if kind == KindNone {
-		kind = Classify(LastLine(s.tail), s.captureSecret)
+		kind = Classify(PromptLine(s.tail), s.captureSecret)
 	}
 	if kind != KindNone && len(s.captureBuffer) > 0 {
 		if _, taken := s.captured[kind]; !taken {
