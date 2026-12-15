@@ -74,11 +74,15 @@ func StripANSI(s string) string {
 	return strings.ReplaceAll(ansiRe.ReplaceAllString(s, ""), "\r", "")
 }
 
-// LastLine returns the trailing line of an output buffer, escape-free.
-func LastLine(output []byte) string {
-	clean := StripANSI(string(output))
-	if index := strings.LastIndexByte(clean, '\n'); index >= 0 {
-		clean = clean[index+1:]
+// PromptLine returns the last non-blank line of an output buffer,
+// escape-free. Some programs (tsh) print the question and a newline and
+// read the answer on the line below, so the trailing line alone is empty.
+func PromptLine(output []byte) string {
+	lines := strings.Split(StripANSI(string(output)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			return line
+		}
 	}
-	return strings.TrimSpace(clean)
+	return ""
 }

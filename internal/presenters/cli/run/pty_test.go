@@ -130,6 +130,111 @@ print("RESULT", a, b)`
 	}
 }
 
+// tsh's prompt.Password prints "<question>:\n" and reads the secret on the
+// next line with golang.org/x/term, which writes nothing after the read.
+const tshScript = `import sys, termios
+def secret(question, end):
+    sys.stderr.write(question + ":" + end)
+    sys.stderr.flush()
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    quiet = termios.tcgetattr(fd)
+    quiet[3] &= ~termios.ECHO
+    termios.tcsetattr(fd, termios.TCSAFLUSH, quiet)
+    try:
+        return sys.stdin.readline().rstrip("\n")
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
+end = sys.argv[1].encode().decode("unicode_escape")
+p = secret("Enter password for Teleport user vineeth", end)
+o = secret("Enter your OTP token", end)
+print("RESULT", p, o)`
+
+func TestRun_FillsTheOneTimeCodeAfterAPasswordLikeTsh(t *testing.T) {
+	python := requirePython(t)
+	for name, end := range map[string]string{"newline": `\n`, "same line": " "} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var out, notices syncBuffer
+			stdin, _ := io.Pipe()
+			result, err := Run(ctx, Options{
+				Argv: []string{python, "-u", "-c", tshScript, end},
+				Values: map[Kind]func() (string, error){
+					KindPassword: func() (string, error) { return "s3cret", nil },
+					KindTOTP:     func() (string, error) { return "123456", nil },
+				},
+				Stdin:  stdin,
+				Stdout: &out,
+				Notice: func(msg string) { _, _ = notices.Write([]byte(msg + "\n")) },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "RESULT s3cret 123456") {
+				t.Errorf("child did not receive the fills: %q", out.String())
+			}
+			if len(result.Filled) != 2 || result.Filled[0] != KindPassword || result.Filled[1] != KindTOTP {
+				t.Errorf("filled = %v", result.Filled)
+			}
+			if notices.String() != "" {
+				t.Errorf("unexpected notices: %q", notices.String())
+			}
+		})
+	}
+}
+
+func TestRun_LeavesTheOneTimeCodeToTheUserWithoutATOTPSecret(t *testing.T) {
+	python := requirePython(t)
+	var out, notices syncBuffer
+	stdinReader, stdinWriter := io.Pipe()
+	done := make(chan Result, 1)
+	go func() {
+		result, _ := Run(context.Background(), Options{
+			Argv:   []string{python, "-u", "-c", tshScript, `\n`},
+			Values: map[Kind]func() (string, error){KindPassword: func() (string, error) { return "s3cret", nil }},
+			Stdin:  stdinReader,
+			Stdout: &out,
+			Notice: func(msg string) { _, _ = notices.Write([]byte(msg + "\n")) },
+		})
+		done <- result
+	}()
+	out.waitFor(t, "Enter your OTP token:")
+	time.Sleep(secretSettle * 3)
+	_, _ = stdinWriter.Write([]byte("654321\r"))
+	result := <-done
+	if !strings.Contains(out.String(), "RESULT s3cret 654321") {
+		t.Errorf("child output: %q", out.String())
+	}
+	if len(result.Filled) != 1 || notices.String() != "" {
+		t.Errorf("filled %v notices %q", result.Filled, notices.String())
+	}
+}
+
+func TestRun_HandsOverWhenATshPasswordPromptRepeats(t *testing.T) {
+	python := requirePython(t)
+	script := strings.Replace(tshScript, `"Enter your OTP token"`, `"Enter password for Teleport user vineeth"`, 1)
+	var out, notices syncBuffer
+	stdinReader, stdinWriter := io.Pipe()
+	done := make(chan Result, 1)
+	go func() {
+		result, _ := Run(context.Background(), Options{
+			Argv:   []string{python, "-u", "-c", script, `\n`},
+			Values: map[Kind]func() (string, error){KindPassword: func() (string, error) { return "first", nil }},
+			Stdin:  stdinReader,
+			Stdout: &out,
+			Notice: func(msg string) { _, _ = notices.Write([]byte(msg + "\n")) },
+		})
+		done <- result
+	}()
+	notices.waitFor(t, "password prompt appeared again")
+	_, _ = stdinWriter.Write([]byte("typed\r"))
+	result := <-done
+	if !strings.Contains(out.String(), "RESULT first typed") || len(result.Filled) != 1 {
+		t.Errorf("output %q filled %v", out.String(), result.Filled)
+	}
+}
+
 func TestRun_CapturesWhatTheUserTypes(t *testing.T) {
 	python := requirePython(t)
 	var out syncBuffer
