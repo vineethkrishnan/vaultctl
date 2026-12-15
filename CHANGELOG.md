@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.29.3](https://github.com/vineethkrishnan/vaultctl/compare/v1.29.2...v1.29.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** build with go 1.27.5 to clear the stdlib advisories ([#450](https://github.com/vineethkrishnan/vaultctl/issues/450)) ([bb7b587](https://github.com/vineethkrishnan/vaultctl/commit/bb7b5872b942536a27218250bc71797277e0e501))
+* **extension:** stop the popup spinning on an unreachable server ([#436](https://github.com/vineethkrishnan/vaultctl/issues/436)) ([b0776b5](https://github.com/vineethkrishnan/vaultctl/commit/b0776b58a843d715be22d9b4639faf934a5eacfa))
+* **test:** make the weekly backup-restore integrity check pass ([#452](https://github.com/vineethkrishnan/vaultctl/issues/452)) ([e15e29f](https://github.com/vineethkrishnan/vaultctl/commit/e15e29fc7bc96923b874e6ad5faa72463294b483))
+* **web:** prompt for master-password step-up before exporting ([#418](https://github.com/vineethkrishnan/vaultctl/issues/418)) ([daebce9](https://github.com/vineethkrishnan/vaultctl/commit/daebce9da067004261196680e45e51ebf757ae6b))
+
+
+### CI/CD
+
+* **deps:** bump securego/gosec ([#432](https://github.com/vineethkrishnan/vaultctl/issues/432)) ([445b9eb](https://github.com/vineethkrishnan/vaultctl/commit/445b9eb936c2776d4b4566775e9f98c08e22551b))
+
 ## [1.29.2](https://github.com/vineethkrishnan/vaultctl/compare/v1.29.1...v1.29.2) (2026-10-09)
 
 
