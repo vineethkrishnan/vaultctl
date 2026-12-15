@@ -27,6 +27,7 @@ func newClientCmds() []*cobra.Command {
 		newTotpCmd(),
 		newLockCmd(),
 		newUnlockCmd(),
+		newTouchIDCmd(),
 		newAgentCmd(),
 		newRunCmd(),
 		newGitCredentialCmd(),
