@@ -17,17 +17,25 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const apiVersion = "v1.41"
+// newestAPIVersion is the newest Docker Engine API this client was tested
+// against. Engines refuse versions below their minimum (Docker 29 rejects
+// anything older than 1.44), so the version is negotiated per engine.
+const newestAPIVersion = "1.51"
 
 // ErrNotFound is returned when the engine answers 404 for a container or image.
 var ErrNotFound = errors.New("docker: not found")
 
 type Client struct {
 	http *http.Client
+
+	versionMu  sync.Mutex
+	apiVersion string
 }
 
 func New(socketPath string) *Client {
@@ -100,8 +108,55 @@ func (c *Client) decodeImage(raw []byte) (Image, error) {
 	return image, nil
 }
 
+// negotiatedVersion asks the engine for its API version once and uses the
+// older of that and newestAPIVersion. A failed ping is not cached.
+func (c *Client) negotiatedVersion(ctx context.Context) (string, error) {
+	c.versionMu.Lock()
+	defer c.versionMu.Unlock()
+	if c.apiVersion != "" {
+		return c.apiVersion, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("docker ping: %w", err)
+	}
+	_ = resp.Body.Close()
+	c.apiVersion = olderAPIVersion(resp.Header.Get("Api-Version"), newestAPIVersion)
+	return c.apiVersion, nil
+}
+
+func olderAPIVersion(engine, newest string) string {
+	engineMajor, engineMinor, ok := parseAPIVersion(engine)
+	if !ok {
+		return newest
+	}
+	newestMajor, newestMinor, _ := parseAPIVersion(newest)
+	if engineMajor < newestMajor || (engineMajor == newestMajor && engineMinor < newestMinor) {
+		return engine
+	}
+	return newest
+}
+
+func parseAPIVersion(version string) (int, int, bool) {
+	majorText, minorText, found := strings.Cut(strings.TrimSpace(version), ".")
+	if !found {
+		return 0, 0, false
+	}
+	major, majorErr := strconv.Atoi(majorText)
+	minor, minorErr := strconv.Atoi(minorText)
+	return major, minor, majorErr == nil && minorErr == nil
+}
+
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string) (*http.Response, error) {
-	target := "http://docker/" + apiVersion + path
+	version, err := c.negotiatedVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	target := "http://docker/v" + version + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
