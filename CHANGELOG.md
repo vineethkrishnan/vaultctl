@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.1](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.0...v1.30.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **cli:** fill the one-time code after a filled password in vaultctl run ([#456](https://github.com/vineethkrishnan/vaultctl/issues/456)) ([cb5a7b2](https://github.com/vineethkrishnan/vaultctl/commit/cb5a7b29e4b4c3aeaf524554fd207a34440ecded))
+
 ## [1.30.0](https://github.com/vineethkrishnan/vaultctl/compare/v1.29.3...v1.30.0) (2026-12-15)
 
 
