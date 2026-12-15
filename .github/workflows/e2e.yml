@@ -13,6 +13,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  upgrade:
+    name: upgrade rollback e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: upgrade, rollback and abort against a real Docker engine
+        run: test/upgrade-e2e/run.sh
+
   playwright:
     name: playwright e2e
     runs-on: ubuntu-latest

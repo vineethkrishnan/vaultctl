@@ -156,7 +156,7 @@ docker compose run --rm vaultctl migrate up
 
 Migrations are idempotent - running `migrate up` with nothing pending is a no-op.
 
-To upgrade from the web UI instead of the shell, enable the in-app upgrade (an **Update now** button in Settings > Updates, backed by Watchtower). Setup is in [`docs/setup/configuration.md`](https://github.com/vineethkrishnan/vaultctl/blob/main/docs/setup/configuration.md#in-app-upgrade).
+To upgrade from the web UI instead of the shell, enable the in-app upgrade (an **Update now** button in Settings > Updates). With the `vaultctl-updater` sidecar a failed upgrade is rolled back automatically: the previous version and a database backup taken just before the upgrade are restored, and the page asks you to contact support. Setup is in [`docs/setup/configuration.md`](https://github.com/vineethkrishnan/vaultctl/blob/main/docs/setup/configuration.md#in-app-upgrade).
 
 ## Key rotation
 

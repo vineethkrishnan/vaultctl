@@ -99,8 +99,8 @@ artifacts and OAuth tokens. Store it somewhere different from your DB backups.
 
 Lets admin users apply a new release with a single click from the update banner or
 Settings without SSHing into the host. Disabled by default. Set exactly one of
-`VAULTCTL_UPGRADE_HOOK_URL` or `VAULTCTL_UPGRADE_HOOK_SCRIPT` alongside
-`VAULTCTL_UPGRADE_ENABLED=true`.
+`VAULTCTL_UPGRADE_UPDATER_URL`, `VAULTCTL_UPGRADE_HOOK_URL` or
+`VAULTCTL_UPGRADE_HOOK_SCRIPT` alongside `VAULTCTL_UPGRADE_ENABLED=true`.
 
 The server never pulls images or modifies its own binary. It calls out to an
 external mechanism (Watchtower, a shell script) that does the work and then
@@ -108,7 +108,54 @@ restarts the container. Migrations run automatically on the next startup because
 the bundled compose sets `VAULTCTL_AUTO_MIGRATE=true`. Without it, the new version
 starts against the old schema, so keep it on whenever the upgrade hook is enabled.
 
-**Watchtower (recommended for Docker Compose)**
+**vaultctl updater (recommended for Docker Compose)**
+
+The updater is a sidecar that runs the same image as `vaultctl updater`. It is the
+only option that can undo a bad release.
+
+```bash
+# In .env
+VAULTCTL_VERSION=latest
+VAULTCTL_UPGRADE_ENABLED=true
+VAULTCTL_UPGRADE_UPDATER_URL=http://vaultctl-updater:8090
+VAULTCTL_UPGRADE_HOOK_TOKEN=<openssl rand -hex 32>
+```
+
+Uncomment the `vaultctl-updater` service and the `updater-data` volume in
+`docker-compose.yml` (or `docker-compose.simple.yml`) and run `docker compose up -d`.
+
+When an admin presses **Update now** the updater:
+
+1. Downloads the new image and checks its version label.
+2. Stops the server, then backs up the database with `pg_dump` into the
+   `updater-data` volume. The server is stopped first so no change made after
+   the backup can be lost by a rollback. The last 5 backups are kept.
+3. Starts the new version with the same container settings, moving the `latest`
+   tag to it so a later `docker compose up -d` keeps it.
+4. Waits until the container is healthy and `vaultctl --version` reports the new
+   version (`VAULTCTL_UPDATER_HEALTH_TIMEOUT`, default 3 minutes).
+
+If step 4 fails, it rolls back: it keeps the failed container's log, restores the
+database from the backup (the database the failed version touched is kept as
+`<db>_failed_<timestamp>` until you drop it), points `latest` back and starts the
+previous container. The page shows "rolled back" with a link to
+`VAULTCTL_SUPPORT_URL`. If the download or backup fails, nothing is replaced and
+the old server is started again. Changes made by users while the failed version
+was briefly up are discarded with it.
+
+- `VAULTCTL_VERSION=latest` is required; the updater refuses a pinned tag, because
+  `docker compose up` would otherwise put the pinned version back.
+- Keep `VAULTCTL_AUTO_MIGRATE=true` so the new version migrates on start; a failed
+  migration then counts as a failed upgrade and is rolled back.
+- The updater gets the Docker socket and runs as root, which is root-equivalent on
+  the host. Keep its port unpublished so only `vaultctl-net` can reach it; every
+  call needs the shared token.
+- `docker exec vaultctl-updater cat /data/status.json` shows the last run,
+  including the failed container's log, which the web UI does not show.
+
+**Watchtower**
+
+Watchtower can do the upgrade but cannot roll back.
 
 ```bash
 # In .env
@@ -157,9 +204,23 @@ Watchtower.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `VAULTCTL_UPGRADE_ENABLED` | `false` | Gates the `POST /api/v1/updates/apply` endpoint. Off by default; must be explicitly opted in. Requires admin + step-up re-auth. |
+| `VAULTCTL_UPGRADE_UPDATER_URL` | (none) | URL of the `vaultctl updater` sidecar (e.g. `http://vaultctl-updater:8090`). Takes precedence over `HOOK_URL` and `HOOK_SCRIPT`. Enables `GET /api/v1/updates/status` so the page can report the outcome after the restart. |
+| `VAULTCTL_SUPPORT_URL` | `https://github.com/vineethkrishnan/vaultctl/issues` | Link shown when an upgrade fails or is rolled back. Any `https:` or `mailto:` URL. |
 | `VAULTCTL_UPGRADE_HOOK_URL` | (none) | Full URL of an HTTP endpoint to POST to when an upgrade is triggered (e.g. `http://watchtower:8080/v1/update?container=vaultctl-api&async=true`). Takes precedence over `HOOK_SCRIPT` if both are set. |
-| `VAULTCTL_UPGRADE_HOOK_TOKEN` | (none) | Bearer token sent to the hook URL. Must match the Watchtower `WATCHTOWER_HTTP_API_TOKEN` value. |
+| `VAULTCTL_UPGRADE_HOOK_TOKEN` | (none) | Bearer token sent to the updater or hook URL. Must match `VAULTCTL_UPDATER_TOKEN` on the updater, or Watchtower's `WATCHTOWER_HTTP_API_TOKEN`. |
 | `VAULTCTL_UPGRADE_HOOK_SCRIPT` | (none) | Absolute path to an executable script, run by the vaultctl process itself (so not usable from the distroless container). The server exec's it directly; no shell expansion. |
+
+Updater sidecar variables (set on the `vaultctl-updater` service):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VAULTCTL_UPDATER_TOKEN` | (none) | Shared token, at least 32 characters. Required. |
+| `VAULTCTL_UPDATER_APP_CONTAINER` | `vaultctl-api` | Name of the server container to upgrade. |
+| `VAULTCTL_UPDATER_DB_CONTAINER` | `vaultctl-db` | Name of the postgres container to back up and restore. |
+| `VAULTCTL_UPDATER_DATA_DIR` | `/data` | Where backups and `status.json` live; mount a volume here. |
+| `VAULTCTL_UPDATER_HEALTH_TIMEOUT` | `3m` | How long the new version gets to become healthy. |
+| `VAULTCTL_UPDATER_LISTEN` | `:8090` | Listen address. |
+| `VAULTCTL_UPDATER_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker Engine socket. |
 
 ## Email (SMTP)
 
