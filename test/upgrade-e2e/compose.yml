@@ -1,0 +1,52 @@
+name: vaultctl-upgrade-e2e
+services:
+  registry:
+    image: registry:2
+    ports: ["127.0.0.1:5055:5000"]
+  vaultctl-db:
+    image: postgres:16-alpine
+    container_name: upe2e-db
+    environment:
+      POSTGRES_USER: vaultctl
+      POSTGRES_PASSWORD: vaultctl
+      POSTGRES_DB: vaultctl
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "vaultctl"]
+      interval: 2s
+      retries: 20
+  vaultctl:
+    image: localhost:5055/vaultctl:latest
+    container_name: upe2e-api
+    depends_on:
+      vaultctl-db: {condition: service_healthy}
+    environment:
+      VAULTCTL_ENV: development
+      VAULTCTL_AUTO_MIGRATE: "true"
+      VAULTCTL_DB_HOST: vaultctl-db
+      VAULTCTL_DB_PORT: "5432"
+      VAULTCTL_DB_USER: vaultctl
+      VAULTCTL_DB_PASSWORD: vaultctl
+      VAULTCTL_DB_NAME: vaultctl
+      VAULTCTL_DB_SSL_MODE: disable
+      VAULTCTL_JWT_SECRET_CURRENT: upe2e-jwt-secret-at-least-32-bytes-ok
+      VAULTCTL_SERVER_PEPPER: upe2e-server-pepper-32-bytes-okk
+      VAULTCTL_ENUMERATION_PEPPER: upe2e-enum-pepper-32-bytes-okkk
+      VAULTCTL_DATA_ENCRYPTION_KEY: LBrXjzRmKOwYu7V5rHYqStuwJ7pSu8+Wt4w5cKfYk5A=
+      VAULTCTL_BASE_URL: http://localhost:8080
+  vaultctl-updater:
+    image: localhost:5055/vaultctl:1.0.0
+    container_name: upe2e-updater
+    command: ["updater"]
+    user: "0:0"
+    healthcheck: {disable: true}
+    environment:
+      VAULTCTL_UPDATER_TOKEN: upe2e-updater-token-0123456789abcdef
+      VAULTCTL_UPDATER_APP_CONTAINER: upe2e-api
+      VAULTCTL_UPDATER_DB_CONTAINER: upe2e-db
+      VAULTCTL_UPDATER_HEALTH_TIMEOUT: 60s
+    ports: ["127.0.0.1:18090:8090"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - updater-data:/data
+volumes:
+  updater-data:

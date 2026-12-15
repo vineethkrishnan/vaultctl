@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,28 @@ import (
 // (VAULTCTL_UPGRADE_HOOK_URL or VAULTCTL_UPGRADE_HOOK_SCRIPT).
 type UpgradeHandlers struct {
 	Executor upgrade.Executor
+	// StatusSource is set when an updater sidecar runs the upgrade; it
+	// reports the outcome after this server has been restarted.
+	StatusSource interface {
+		Status(ctx context.Context) ([]byte, error)
+	}
+}
+
+// HandleStatus reports the updater's last upgrade (running, succeeded,
+// rolled back or failed). 404 when no updater is configured.
+func (h *UpgradeHandlers) HandleStatus(w http.ResponseWriter, r *http.Request) {
+	if h.StatusSource == nil {
+		writeCodedError(w, http.StatusNotFound, "NOT_FOUND", "no updater configured")
+		return
+	}
+	raw, err := h.StatusSource.Status(r.Context())
+	if err != nil {
+		writeCodedError(w, http.StatusBadGateway, "UPDATER_UNREACHABLE", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(raw)
 }
 
 // HandleApply streams the upgrade process as SSE events over the response body.
@@ -61,4 +84,11 @@ func (h *UpgradeHandlers) HandleApply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func writeCodedError(w http.ResponseWriter, status int, code, message string) {
+	var body ErrorBody
+	body.Error.Code = code
+	body.Error.Message = message
+	writeJSON(w, status, body)
 }

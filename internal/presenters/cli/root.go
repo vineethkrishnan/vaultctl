@@ -48,7 +48,7 @@ func NewRootCmd() *cobra.Command {
 	// Global --json flag - every client command honours it via isJSON().
 	root.PersistentFlags().Bool("json", false, "Emit JSON output instead of tables")
 
-	root.AddCommand(newServerCmd(), newHealthCheckCmd(), newBackupCmd(), newMigrateCmd())
+	root.AddCommand(newServerCmd(), newHealthCheckCmd(), newBackupCmd(), newMigrateCmd(), newUpdaterCmd())
 	root.AddCommand(newClientCmds()...)
 
 	return root

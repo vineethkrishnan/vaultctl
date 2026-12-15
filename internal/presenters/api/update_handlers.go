@@ -3,7 +3,11 @@
 package api
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vineethkrishnan/vaultctl/internal/infrastructure/updatecheck"
@@ -86,4 +90,20 @@ func (h *UpdateHandlers) withinRolloutHoldback(rel updatecheck.Release) bool {
 		return false
 	}
 	return h.now().Before(rel.PublishedAt.Add(h.RolloutDelay))
+}
+
+// AvailableUpdate returns the release an upgrade should install: the same
+// one the banner offers, so the holdback and the version check apply.
+func (h *UpdateHandlers) AvailableUpdate(ctx context.Context) (string, error) {
+	if !h.Enabled || h.Checker == nil {
+		return "", errors.New("the update check is disabled")
+	}
+	rel, err := h.Checker.Latest(ctx)
+	if err != nil {
+		return "", err
+	}
+	if h.withinRolloutHoldback(rel) || !updatecheck.UpdateAvailable(h.CurrentVersion, rel.Version) {
+		return "", fmt.Errorf("already on the latest release (%s)", h.CurrentVersion)
+	}
+	return strings.TrimPrefix(rel.Version, "v"), nil
 }

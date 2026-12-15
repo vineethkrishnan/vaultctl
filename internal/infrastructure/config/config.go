@@ -129,6 +129,12 @@ type Config struct {
 	UpgradeHookURL    string `env:"VAULTCTL_UPGRADE_HOOK_URL"`
 	UpgradeHookToken  string `env:"VAULTCTL_UPGRADE_HOOK_TOKEN"`
 	UpgradeHookScript string `env:"VAULTCTL_UPGRADE_HOOK_SCRIPT"`
+	// UpgradeUpdaterURL points at the `vaultctl updater` sidecar, which swaps
+	// the container and rolls back on failure. Takes precedence over the
+	// hook URL and script; authenticated with UpgradeHookToken.
+	UpgradeUpdaterURL string `env:"VAULTCTL_UPGRADE_UPDATER_URL"`
+	// SupportURL is shown when an upgrade fails or is rolled back.
+	SupportURL string `env:"VAULTCTL_SUPPORT_URL" envDefault:"https://github.com/vineethkrishnan/vaultctl/issues"`
 
 	// ===========================================================================
 	// Email (SMTP). Transactional mail for signup verification, security
