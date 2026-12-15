@@ -76,20 +76,39 @@ jobs:
     name: macOS Touch ID helper
     needs: goreleaser
     runs-on: macos-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: install cosign
+        uses: sigstore/cosign-installer@v3
 
       - name: build the universal helper app
         run: VAULTCTL_VERSION="${GITHUB_REF_NAME#v}" macos/touchid/build.sh "$RUNNER_TEMP/touchid"
 
-      - name: attach it to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: package and sign it
+        id: package
         run: |
           archive="vaultctl-touchid_${GITHUB_REF_NAME#v}_darwin_universal.zip"
           ditto -c -k --keepParent "$RUNNER_TEMP/touchid/vaultctl-touchid.app" "$archive"
           shasum -a 256 "$archive" > "$archive.sha256"
-          gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.sha256" --clobber
+          cosign sign-blob --yes --output-certificate="$archive.pem" --output-signature="$archive.sig" "$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: attest build provenance
+        if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ steps.package.outputs.archive }}
+
+      - name: attach it to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" "$ARCHIVE.sig" "$ARCHIVE.pem" --clobber
 
   dockerhub-description:
     name: Update Docker Hub Description

@@ -8,7 +8,7 @@
 macos/touchid/build.sh [out-dir]   # default: macos/touchid/build
 ```
 
-Builds a universal (arm64 + x86_64) `vaultctl-touchid.app`, ad-hoc signed. The release workflow runs it on a macOS runner and attaches `vaultctl-touchid_<version>_darwin_universal.zip` and its `.sha256` to the GitHub release. CI builds it on every pull request and runs the darwin-only Touch ID tests.
+Builds a universal (arm64 + x86_64) `vaultctl-touchid.app`, ad-hoc signed. The release workflow runs it on a macOS runner and attaches `vaultctl-touchid_<version>_darwin_universal.zip` to the GitHub release with its `.sha256`, a keyless cosign signature (`.sig`, `.pem`) and, on public repos, a build provenance attestation. CI builds it on every pull request and runs the darwin-only Touch ID tests.
 
 It ships as an app bundle because the Touch ID dialog takes its title and icon from the bundle the process runs from: a bare executable shows its file name and a generic icon. The bundle's `CFBundleName` and `CFBundleDisplayName` are "vaultctl", `LSUIElement` keeps it out of the Dock, and the icon comes from `mobile/assets/icon.png`.
 
@@ -40,5 +40,6 @@ Exit codes: 2 usage, 3 unavailable, 4 cancelled or not recognised, 5 any other f
 ## Not done
 
 - Developer ID signing and notarisation. Ad-hoc signing works because users unzip the release asset themselves; a downloaded, quarantined bundle may need `xattr -d com.apple.quarantine vaultctl-touchid.app` until it is notarised.
+- With a Developer ID, the CLI should also check the helper's code signature and team ID before sending it the key; today it relies on file ownership and permissions only.
 - Linux (fprintd) and Windows Hello equivalents.
 - Driving Touch ID in CI is impossible; the Swift side is checked by hand per release.

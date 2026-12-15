@@ -60,7 +60,18 @@ Like `ssh-agent` and `gpg-agent`, any process running as your user can ask the a
 
 On a Mac with Touch ID, `vaultctl` can ask for a fingerprint wherever it would ask for the master password: `vaultctl unlock` and every command that has to decrypt.
 
-1. Download `vaultctl-touchid_<version>_darwin_universal.zip` from the same release as your `vaultctl` binary, unzip it, and put `vaultctl-touchid.app` in the same folder as `vaultctl`. The app is not notarised yet; if macOS blocks it, run `xattr -d com.apple.quarantine vaultctl-touchid.app` once.
+1. Download `vaultctl-touchid_<version>_darwin_universal.zip` from the same release as your `vaultctl` binary, unzip it, and put `vaultctl-touchid.app` in the same folder as `vaultctl`. It is signed with cosign like the other release files; verify it before use:
+
+```bash
+cosign verify-blob \
+  --certificate vaultctl-touchid_<version>_darwin_universal.zip.pem \
+  --signature vaultctl-touchid_<version>_darwin_universal.zip.sig \
+  --certificate-identity-regexp 'https://github.com/vineethkrishnan/vaultctl/.github/workflows/release.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  vaultctl-touchid_<version>_darwin_universal.zip
+```
+
+   The app is not notarised yet; if macOS blocks it, run `xattr -d com.apple.quarantine vaultctl-touchid.app` once.
 2. Turn it on:
 
 ```bash
