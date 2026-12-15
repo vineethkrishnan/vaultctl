@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.2](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.1...v1.30.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **upgrade:** negotiate the docker api version in the updater ([#458](https://github.com/vineethkrishnan/vaultctl/issues/458)) ([ee8eb52](https://github.com/vineethkrishnan/vaultctl/commit/ee8eb52251045744410590864ef03f7ea0179679))
+
 ## [1.30.1](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.0...v1.30.1) (2026-12-15)
 
 
