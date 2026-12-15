@@ -25,6 +25,7 @@
     "forbidden": "Only admins and owners can install updates. Sign in with an admin account.",
     "stepUpRequired": "Your master-password confirmation expired. Close this and try again.",
     "rolledBack": "Update failed and was rolled back to v{{version}}",
+    "titleRolledBack": "Update rolled back",
     "rolledBackDetail": "Your server and data are back to how they were before the update.",
     "errorDetail": "The server may need attention.",
     "contactSupport": "Please contact support.",

@@ -16,6 +16,15 @@ type Phase =
   | "rolledBack"
   | "error";
 
+const TITLE_KEYS: Record<Phase, string> = {
+  applying: "upgrade.title",
+  restarting: "upgrade.title",
+  reconnecting: "upgrade.title",
+  success: "upgrade.success",
+  rolledBack: "upgrade.titleRolledBack",
+  error: "upgrade.error",
+};
+
 const RECONNECT_POLL_MS = 2_000;
 // Covers the updater's health wait plus a full database restore.
 const RECONNECT_TIMEOUT_MS = 10 * 60_000;
@@ -39,7 +48,7 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
   const [errorMsg, setErrorMsg] = useState<string>();
   const [rolledBackTo, setRolledBackTo] = useState<string>();
   const supportUrl = safeSupportUrl(useSupportUrl());
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
   const shownLogs = useRef(new Set<string>());
   function addLog(msg: string) {
     shownLogs.current.add(msg);
@@ -47,7 +56,8 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
   }
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
   }, [logs]);
 
   useEffect(() => {
@@ -76,7 +86,6 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
       if (ev.type === "log" && ev.msg) {
         addLog(ev.msg);
       } else if (ev.type === "restarting") {
-        addLog(ev.msg ?? t("upgrade.restarting"));
         setPhase("restarting");
         setTimeout(() => {
           if (!cancelled) pollUntilBack();
@@ -151,7 +160,7 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Terminal className="h-4 w-4 text-muted-foreground" />
-            {t("upgrade.title")}
+            {t(TITLE_KEYS[phase])}
             {targetVersion && (
               <span className="text-muted-foreground"> - v{targetVersion}</span>
             )}
@@ -168,13 +177,15 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
         </div>
 
         {/* Log output */}
-        <div className="h-52 overflow-y-auto bg-zinc-950 px-4 py-3 font-mono text-xs text-zinc-300">
+        <div
+          ref={logRef}
+          className="h-64 overflow-y-auto bg-zinc-950 px-4 py-3 font-mono text-xs text-zinc-300"
+        >
           {logs.map((line, i) => (
-            <div key={i} className="leading-5">
+            <div key={i} className="break-words leading-5">
               {line}
             </div>
           ))}
-          <div ref={logEndRef} />
         </div>
 
         {/* Status footer */}
@@ -198,22 +209,22 @@ export function UpgradeModal({ stepUpToken, targetVersion, onClose }: Props) {
             </span>
           )}
           {phase === "success" && (
-            <div className="flex w-full items-center justify-between gap-3">
-              <span className="flex items-center gap-2 text-sm text-success">
-                <CheckCircle2 className="h-4 w-4" />
-                {t("upgrade.success")}
-              </span>
-              <div className="flex items-center gap-3">
-                <p className="text-xs text-muted-foreground">
-                  {t("upgrade.extensionNote")}
-                </p>
-                <button
-                  onClick={() => window.location.reload()}
-                  className="shrink-0 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                >
-                  {t("upgrade.reload")}
-                </button>
+            <div className="flex w-full items-center justify-between gap-4">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                <div>
+                  <p className="text-sm font-medium text-success">
+                    {t("upgrade.successDetail", { version: targetVersion ?? "" })}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t("upgrade.extensionNote")}</p>
+                </div>
               </div>
+              <button
+                onClick={() => window.location.reload()}
+                className="shrink-0 rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                {t("upgrade.reload")}
+              </button>
             </div>
           )}
           {phase === "rolledBack" && (
