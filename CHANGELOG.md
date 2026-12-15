@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.3](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.2...v1.30.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **web:** tidy the upgrade window once the update finishes ([#460](https://github.com/vineethkrishnan/vaultctl/issues/460)) ([e3fec55](https://github.com/vineethkrishnan/vaultctl/commit/e3fec5555645789412580f3f93ed8d979f9626b4))
+
 ## [1.30.2](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.1...v1.30.2) (2026-12-15)
 
 
