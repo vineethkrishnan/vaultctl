@@ -12,7 +12,12 @@ version="${VAULTCTL_VERSION:-0.0.0-spike}"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-swiftc -swift-version 5 -O -o "$app/Contents/MacOS/vaultctl" "$here/main.swift"
+work="$(mktemp -d)"
+for arch in arm64 x86_64; do
+  swiftc -swift-version 5 -O -target "$arch-apple-macos13.0" -o "$work/vaultctl-$arch" "$here/main.swift"
+done
+lipo -create -output "$app/Contents/MacOS/vaultctl" "$work/vaultctl-arm64" "$work/vaultctl-x86_64"
+rm -rf "$work"
 
 iconset="$(mktemp -d)/vaultctl.iconset"
 mkdir -p "$iconset"

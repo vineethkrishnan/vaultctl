@@ -72,6 +72,25 @@ jobs:
         with:
           subject-path: 'dist/*.tar.gz,dist/*.zip'
 
+  touchid-helper:
+    name: macOS Touch ID helper
+    needs: goreleaser
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: build the universal helper app
+        run: VAULTCTL_VERSION="${GITHUB_REF_NAME#v}" macos/touchid/build.sh "$RUNNER_TEMP/touchid"
+
+      - name: attach it to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          archive="vaultctl-touchid_${GITHUB_REF_NAME#v}_darwin_universal.zip"
+          ditto -c -k --keepParent "$RUNNER_TEMP/touchid/vaultctl-touchid.app" "$archive"
+          shasum -a 256 "$archive" > "$archive.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$archive" "$archive.sha256" --clobber
+
   dockerhub-description:
     name: Update Docker Hub Description
     runs-on: ubuntu-latest

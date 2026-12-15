@@ -1,43 +1,44 @@
-# Touch ID unlock for the CLI - spike findings
+# vaultctl Touch ID helper (macOS)
 
-Date: 2026-12-15. Branch `spike/cli-touch-id` (local only).
+`vaultctl-touchid.app` lets the CLI unlock with a fingerprint instead of the master password. User-facing docs: `docs-site/pages/user-manual/cli.mdx` ("Unlocking with Touch ID").
 
-## Verdict
+## Build
 
-It works on macOS and is worth shipping. `vaultctl unlock` and every command that needs the vault keys can be unlocked with a fingerprint instead of the master password, the same way `op` does it. Verified live on an Apple-silicon Mac: the system dialog shows "vaultctl" with the vaultctl shield icon and "vaultctl is trying to unlock your vault.", cancelling falls back cleanly, and a touch unlocks and `vaultctl list` works.
+```bash
+macos/touchid/build.sh [out-dir]   # default: macos/touchid/build
+```
 
-## How it works
+Builds a universal (arm64 + x86_64) `vaultctl-touchid.app`, ad-hoc signed. The release workflow runs it on a macOS runner and attaches `vaultctl-touchid_<version>_darwin_universal.zip` and its `.sha256` to the GitHub release. CI builds it on every pull request and runs the darwin-only Touch ID tests.
 
-- A small Swift helper (`spike/touchid/main.swift`, ~120 lines) owns a Secure Enclave P-256 key-agreement key created with `[.privateKeyUsage, .biometryCurrentSet]`. The private key never leaves the enclave and can only be used after a biometric match.
-- `vaultctl touchid enable` asks for the master password once, derives the stretched key as today, and hands it to `helper wrap`. The helper does ECDH between the enclave key and a fresh ephemeral key, HKDF-SHA256 (info `vaultctl touchid wrap v1`), and AES-GCM seals the stretched key. The envelope (ephemeral public key, sealed box, enclave key handle) is stored in `touchid.json` (mode 0600) next to the session file, keyed by user id and server.
-- On unlock, `stretchedKeyForUnlock` calls `helper unwrap "unlock your vault"`, which shows the Touch ID dialog, opens the envelope and prints the stretched key to the Go process over a pipe. Go then derives the vault keys exactly as it does from a typed password.
-- If the envelope no longer opens the vault (master password changed), the enrollment is deleted and the user is told to run `vaultctl touchid enable` again. `vaultctl touchid disable|status` manage it.
-- Helper exit codes: 2 usage, 3 unavailable, 4 declined or not recognised, 5 other failure. Anything but success falls back to the master-password prompt.
+It ships as an app bundle because the Touch ID dialog takes its title and icon from the bundle the process runs from: a bare executable shows its file name and a generic icon. The bundle's `CFBundleName` and `CFBundleDisplayName` are "vaultctl", `LSUIElement` keeps it out of the Dock, and the icon comes from `mobile/assets/icon.png`.
 
-## Security notes
+## Protocol
 
-- What is stored on disk is useless without this Mac's Secure Enclave and an enrolled finger. Copying `touchid.json` elsewhere gives nothing.
-- `.biometryCurrentSet` invalidates the key when fingers are added or removed, so a newly enrolled finger cannot unlock. The fallback is the master password, then re-enable.
-- No Apple entitlements or keychain access groups are needed; an ad-hoc signature is enough for the Secure Enclave key. This keeps the helper out of notarisation for now, but see packaging below.
-- The stretched key crosses a pipe between two processes of the same user. That is the same exposure as the existing in-memory key and the `VAULTCTL_SESSION_KEY` path; nothing new is written to disk.
-- gosec flags the `VAULTCTL_TOUCHID_HELPER` override (running an executable from an env-provided path). The helper must be owned by the user or root and not group/world-writable, which limits it, but for production the override should be removed or restricted to dev builds.
+The CLI finds the helper at `<dir of vaultctl>/vaultctl-touchid.app/Contents/MacOS/vaultctl`, falling back to `<dir of vaultctl>/vaultctl-touchid`. It refuses a helper that is not owned by the current user or root, or that is group or world writable. There is deliberately no environment override: whatever runs as the helper receives the stretched key on `vaultctl touchid enable`.
 
-## UX findings
+| Command | stdin | stdout | Notes |
+|---|---|---|---|
+| `available` | - | - | exit 0 when a Secure Enclave and biometry are usable |
+| `wrap` | base64 stretched key | JSON envelope | creates a new Secure Enclave key; no fingerprint needed |
+| `unwrap <reason>` | JSON envelope | base64 stretched key | shows the Touch ID dialog with `<reason>` |
 
-- The dialog takes its title and icon from the app bundle the helper runs from, not from the executable name. A bare binary showed "vaultctl-touchid" with a generic exec icon; packaging it as `vaultctl-touchid.app` (CFBundleName and DisplayName "vaultctl", LSUIElement, icon from `mobile/assets/icon.png`) fixed it. `build.sh` does this.
-- The reason text is the helper's argument; "unlock your vault" reads well in the dialog ("vaultctl is trying to unlock your vault.").
-- Touch ID needs a GUI session. Over SSH or in a context without a console user it returns "unavailable" and the CLI falls back to the master password, which is the right behaviour.
+Exit codes: 2 usage, 3 unavailable, 4 cancelled or not recognised, 5 any other failure (message on stderr). The CLI falls back to the master password on anything but success.
 
-## What production needs
+## Cryptography
 
-1. Build the helper on a macOS runner in `release.yml` (goreleaser can't cross-compile Swift) for arm64 and amd64, or as a universal binary, and sign it. Ad-hoc works for the enclave key; Developer ID signing plus notarisation avoids Gatekeeper prompts when it is downloaded rather than built locally.
-2. Ship it next to the binary: in the darwin release archives as `vaultctl-touchid.app`, and in the Homebrew formula/cask once there is one. The CLI already looks for `<bin dir>/vaultctl-touchid.app/Contents/MacOS/vaultctl` then `<bin dir>/vaultctl-touchid`.
-3. Drop or gate the `VAULTCTL_TOUCHID_HELPER` override (gosec finding above).
-4. Docs: a short "Unlock with Touch ID" section in the CLI docs, including what invalidates the enrollment (master password change, fingerprint set change).
-5. Tests: the Go side is testable with a fake helper script (exit codes 0/3/4/5, stale envelope removed). The Swift side needs a manual check per release; there is no way to drive Touch ID in CI.
+- `wrap` creates a `SecureEnclave.P256.KeyAgreement` key with `[.privateKeyUsage, .biometryCurrentSet]`, so the private key never leaves the enclave and is only usable after a fingerprint match with the current fingerprint set.
+- A fresh ephemeral P-256 key does ECDH with the enclave key's public half; HKDF-SHA256 (salt: ephemeral public key then enclave public key, info `vaultctl touchid wrap v1`) derives a 256-bit key; AES-GCM seals the stretched key.
+- The envelope holds the enclave key's opaque handle (`dataRepresentation`, only meaningful to this Mac's enclave), the ephemeral public key and the sealed box. `unwrap` repeats the ECDH from the enclave side, which is what triggers Touch ID.
+- No entitlements or keychain access groups are needed; an ad-hoc signature is enough for a Secure Enclave key.
 
-## Open decisions
+## CLI side
 
-- Should step-up confirmations (export, purge, Update now style actions) accept Touch ID, or keep requiring the master password? The spike only covers unlock. Recommendation: keep the master password for step-up; it is the deliberate "are you sure" moment and the server verifies it.
-- Should `touchid enable` be offered automatically after the first successful `vaultctl unlock` on a Mac with Touch ID? Recommendation: one-line hint, not an automatic prompt.
-- Linux and Windows equivalents (fprintd, Windows Hello) are separate work and not covered here.
+- `vaultctl touchid enable` takes the master password once, checks it opens the vault, calls `wrap`, then calls `unwrap` once to prove a fingerprint gets the key back before saving `touchid.json` (`0600`, next to `session.json`, keyed by user id and server).
+- Unlock tries Touch ID first when enrolled. A key that no longer opens the vault (master password changed) deletes the enrollment and falls back to the password.
+- Step-up confirmations (export, purge) keep asking for the master password: the server checks an auth hash derived from it, which Touch ID does not hold.
+
+## Not done
+
+- Developer ID signing and notarisation. Ad-hoc signing works because users unzip the release asset themselves; a downloaded, quarantined bundle may need `xattr -d com.apple.quarantine vaultctl-touchid.app` until it is notarised.
+- Linux (fprintd) and Windows Hello equivalents.
+- Driving Touch ID in CI is impossible; the Swift side is checked by hand per release.
