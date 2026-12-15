@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.4...v1.31.0) (2026-12-15)
+
+
+### Features
+
+* **cli:** unlock with touch id on macos ([#463](https://github.com/vineethkrishnan/vaultctl/issues/463)) ([44bba37](https://github.com/vineethkrishnan/vaultctl/commit/44bba37dfcde7714b29132072e59d6a58bd372f2))
+
 ## [1.30.4](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.3...v1.30.4) (2026-12-15)
 
 
