@@ -4,49 +4,50 @@ package clientcrypto
 
 import (
 	"bytes"
-	"crypto/aes"
-	"encoding/binary"
+	"encoding/hex"
 	"testing"
 
 	domaincrypto "github.com/vineethkrishnan/vaultctl/internal/domain/crypto"
 )
 
-// aesKeyWrap implements the wrap direction so we can test round-trip.
 func aesKeyWrap(kek, plaintext []byte) (tag [8]byte, ciphertext []byte, err error) {
-	if len(kek) != 32 {
-		return tag, nil, ErrInvalidKeySize
-	}
-	if len(plaintext) == 0 || len(plaintext)%8 != 0 {
-		return tag, nil, ErrAESKWIntegrity
-	}
-	block, err := aes.NewCipher(kek)
+	blob, err := AESKeyWrap(kek, plaintext)
 	if err != nil {
 		return tag, nil, err
 	}
+	copy(tag[:], blob.Tag)
+	return tag, blob.Ciphertext, nil
+}
 
-	n := len(plaintext) / 8
-	a := defaultIV
-	r := make([]byte, len(plaintext))
-	copy(r, plaintext)
+func TestAESKeyWrap_RFC3394Vector256(t *testing.T) {
+	kek, _ := hex.DecodeString("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F")
+	keyData, _ := hex.DecodeString("00112233445566778899AABBCCDDEEFF000102030405060708090A0B0C0D0E0F")
+	want, _ := hex.DecodeString("28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21")
 
-	var buf [16]byte
-	for j := 0; j <= 5; j++ {
-		for i := 1; i <= n; i++ {
-			copy(buf[:8], a[:])
-			copy(buf[8:], r[(i-1)*8:i*8])
-			block.Encrypt(buf[:], buf[:])
-			copy(a[:], buf[:8])
+	blob, err := AESKeyWrap(kek, keyData)
+	if err != nil {
+		t.Fatalf("wrap: %v", err)
+	}
+	got := append(append([]byte(nil), blob.Tag...), blob.Ciphertext...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("wrap mismatch\n got %X\nwant %X", got, want)
+	}
+	if blob.Alg != domaincrypto.AlgAES256KW {
+		t.Fatalf("alg = %v, want AES-256-KW", blob.Alg)
+	}
+	unwrapped, err := AESKeyUnwrap(kek, blob)
+	if err != nil || !bytes.Equal(unwrapped, keyData) {
+		t.Fatalf("unwrap of the vector failed: %v", err)
+	}
+}
 
-			t := uint64(n*j + i)
-			tBytes := [8]byte{}
-			binary.BigEndian.PutUint64(tBytes[:], t)
-			for k := 0; k < 8; k++ {
-				a[k] ^= tBytes[k]
-			}
-			copy(r[(i-1)*8:i*8], buf[8:])
+func TestAESKeyWrap_RejectsBadPlaintextSize(t *testing.T) {
+	kek := make([]byte, 32)
+	for _, size := range []int{0, 7, 31} {
+		if _, err := AESKeyWrap(kek, make([]byte, size)); err != ErrAESKWPlaintextSize {
+			t.Fatalf("size %d: err = %v, want ErrAESKWPlaintextSize", size, err)
 		}
 	}
-	return a, r, nil
 }
 
 func TestAESKeyUnwrap_RoundTrip(t *testing.T) {
