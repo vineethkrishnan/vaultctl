@@ -66,6 +66,23 @@ jobs:
           path: coverage.out
           if-no-files-found: ignore
 
+  touchid:
+    name: macOS Touch ID helper
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: build the universal helper app
+        run: macos/touchid/build.sh "$RUNNER_TEMP/touchid"
+
+      - name: darwin-only Touch ID tests
+        run: go test -count=1 -run TouchID ./internal/presenters/cli/
+
   extension:
     name: extension
     runs-on: ubuntu-latest

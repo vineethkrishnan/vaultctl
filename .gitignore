@@ -46,3 +46,6 @@ coverage.html
 # SBOM + release artifacts (generated)
 *.sbom.json
 *.intoto.jsonl
+
+# Touch ID helper build output
+macos/touchid/build/

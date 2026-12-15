@@ -17,7 +17,7 @@ vaultctl status
 
 TLS certificates are verified unless the server is `localhost`, where a local `vaultctl server` runs on a self-signed certificate. `vaultctl config set insecure-skip-verify true` (or `VAULTCTL_INSECURE_SKIP_VERIFY=1`) opts out for another host.
 
-The session's bearer tokens are kept in the OS keychain. The encrypted private keys and wrapped vault keys, which are ciphertext under your master key (the same bytes the server and the web app hold), sit in `session.json` next to the config file, 0600. The stretched key derived from your master password is never written to disk.
+The session's bearer tokens are kept in the OS keychain. The encrypted private keys and wrapped vault keys, which are ciphertext under your master key (the same bytes the server and the web app hold), sit in `session.json` next to the config file, 0600. The stretched key derived from your master password is never written to disk in the clear; with Touch ID turned on it is stored sealed under a Secure Enclave key (below).
 
 | Command | What it does |
 |---------|--------------|
@@ -26,6 +26,7 @@ The session's bearer tokens are kept in the OS keychain. The encrypted private k
 | `vaultctl import` / `export` | Move data in and out (encrypted JSON or CSV). |
 | `vaultctl config show` / `set` / `unset` | The saved server and TLS setting. |
 | `vaultctl unlock` / `lock` / `agent` | Keep the vault open between commands (below). |
+| `vaultctl touchid enable` / `disable` / `status` | Unlock with Touch ID instead of the master password on macOS (below). |
 | `vaultctl run -- <command>` | Fill a terminal login from the vault (below). |
 | `vaultctl git-credential` | Act as a git credential helper (below). |
 | `vaultctl shell-init` | Print aliases that route login commands through `vaultctl run`. |
@@ -52,6 +53,38 @@ vaultctl lock                   # forget the key now
 <Callout type="warning">
 Like `ssh-agent` and `gpg-agent`, any process running as your user can ask the agent for the key while it is unlocked. Pick a timeout that matches how you use the machine, and lock before walking away from a shared one.
 </Callout>
+
+---
+
+## Unlocking with Touch ID (macOS)
+
+On a Mac with Touch ID, `vaultctl` can ask for a fingerprint wherever it would ask for the master password: `vaultctl unlock` and every command that has to decrypt.
+
+1. Download `vaultctl-touchid_<version>_darwin_universal.zip` from the same release as your `vaultctl` binary, unzip it, and put `vaultctl-touchid.app` in the same folder as `vaultctl`. It is signed with cosign like the other release files; verify it before use:
+
+```bash
+cosign verify-blob \
+  --certificate vaultctl-touchid_<version>_darwin_universal.zip.pem \
+  --signature vaultctl-touchid_<version>_darwin_universal.zip.sig \
+  --certificate-identity-regexp 'https://github.com/vineethkrishnan/vaultctl/.github/workflows/release.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  vaultctl-touchid_<version>_darwin_universal.zip
+```
+
+   The app is not notarised yet; if macOS blocks it, run `xattr -d com.apple.quarantine vaultctl-touchid.app` once.
+2. Turn it on:
+
+```bash
+vaultctl touchid enable    # master password once, then one fingerprint to confirm
+vaultctl touchid status    # "Touch ID: enabled, available"
+vaultctl touchid disable   # forget it
+```
+
+- The stretched key is sealed with a key that lives in the Mac's Secure Enclave and can only be used after a fingerprint match. The sealed copy (`touchid.json`, `0600`, next to `session.json`) is useless on any other Mac.
+- Adding or removing a fingerprint in System Settings invalidates it, and so does changing your master password. `vaultctl` then falls back to the master password and tells you to run `vaultctl touchid enable` again.
+- Cancelling the Touch ID dialog, or running where there is no screen (over SSH), falls back to the master password prompt.
+- `vaultctl` only runs a `vaultctl-touchid.app` that belongs to you or root and that nobody else can write to.
+- Confirmations that re-check your master password (export, purge) still ask for the password itself.
 
 ---
 

@@ -34,7 +34,7 @@ func deriveSessionKeys(session *Session) (*Keys, error) {
 			return keys, nil
 		}
 	}
-	stretchedKey, err := promptStretchedKey(session)
+	stretchedKey, err := stretchedKeyForUnlock(session)
 	if err != nil {
 		return nil, err
 	}

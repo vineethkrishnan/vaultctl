@@ -31,7 +31,7 @@ The key is forgotten after --timeout of inactivity or on ` + "`vaultctl lock`" +
 			if session.APIKey != "" {
 				return errors.New("cannot unlock: running in VAULTCTL_API_KEY mode")
 			}
-			stretchedKey, err := promptStretchedKey(session)
+			stretchedKey, err := stretchedKeyForUnlock(session)
 			if err != nil {
 				return err
 			}
