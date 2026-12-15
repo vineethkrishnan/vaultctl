@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.4](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.3...v1.30.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **cli:** coordinate token refresh, add step-up and an e2e suite ([#453](https://github.com/vineethkrishnan/vaultctl/issues/453)) ([ac5e7bd](https://github.com/vineethkrishnan/vaultctl/commit/ac5e7bde7f12cf56c3c003d54070ae0abcdca6c4))
+
 ## [1.30.3](https://github.com/vineethkrishnan/vaultctl/compare/v1.30.2...v1.30.3) (2026-12-15)
 
 
