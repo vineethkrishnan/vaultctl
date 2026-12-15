@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/vineethkrishnan/vaultctl/compare/v1.29.3...v1.30.0) (2026-12-15)
+
+
+### Features
+
+* **upgrade:** roll back failed in-app upgrades and ask to contact support ([#454](https://github.com/vineethkrishnan/vaultctl/issues/454)) ([2ca7614](https://github.com/vineethkrishnan/vaultctl/commit/2ca7614f729c0c2c4045ff63d7f6989eb746c29c))
+
 ## [1.29.3](https://github.com/vineethkrishnan/vaultctl/compare/v1.29.2...v1.29.3) (2026-12-15)
 
 
